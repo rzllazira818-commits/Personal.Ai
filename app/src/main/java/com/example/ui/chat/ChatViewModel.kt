@@ -9,6 +9,7 @@ import com.example.data.local.ChatMessageEntity
 import com.example.data.local.GachaCardEntity
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.ReplyStyle
+import com.example.data.repository.MissingAiAccessKeyException
 import com.example.data.repository.PersonaRepository
 import java.io.File
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -21,6 +22,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+enum class MediaRequestType {
+    PAP,
+    VIDEO
+}
+
 data class ChatUiState(
     val character: CharacterEntity? = null,
     val messages: List<ChatMessageEntity> = emptyList(),
@@ -28,19 +34,27 @@ data class ChatUiState(
     val inputText: String = "",
     val pendingImagePath: String? = null,
     val isTyping: Boolean = false,
+    val generatingMediaLabel: String? = null,
     val isApiKeyConfigured: Boolean = false,
     val modelName: String = AppSettings.DEFAULT_MODEL,
     val replyStyle: ReplyStyle = ReplyStyle.SHORT,
     val autoVoiceEnabled: Boolean = false,
+    val diamondBalance: Int = 0,
+    val claimableDailyCount: Int = 0,
     val errorMessage: String? = null,
     val editingMessage: ChatMessageEntity? = null,
     val showDeleteLastConfirm: Boolean = false,
-    val showWallpaperSheet: Boolean = false
+    val showWallpaperSheet: Boolean = false,
+    val showAiKeyGuideDialog: Boolean = false,
+    val showPhoneUnlockDialog: Boolean = false,
+    val pendingMediaRequest: MediaRequestType? = null,
+    val mediaHintInput: String = ""
 )
 
 sealed interface ChatEvent {
     data class ShowSnackbar(val message: String) : ChatEvent
     data class LaunchShareJson(val uri: Uri, val characterName: String) : ChatEvent
+    data class NavigateToPhone(val characterId: String) : ChatEvent
     data class SpeakAutoReply(
         val messageId: Long,
         val content: String,
@@ -57,10 +71,15 @@ class ChatViewModel(
     private val inputTextFlow = MutableStateFlow("")
     private val pendingImagePathFlow = MutableStateFlow<String?>(null)
     private val isTypingFlow = MutableStateFlow(false)
+    private val generatingMediaLabelFlow = MutableStateFlow<String?>(null)
     private val errorMessageFlow = MutableStateFlow<String?>(null)
     private val editingMessageFlow = MutableStateFlow<ChatMessageEntity?>(null)
     private val showDeleteConfirmFlow = MutableStateFlow(false)
     private val showWallpaperSheetFlow = MutableStateFlow(false)
+    private val showAiKeyGuideFlow = MutableStateFlow(false)
+    private val showPhoneUnlockFlow = MutableStateFlow(false)
+    private val pendingMediaRequestFlow = MutableStateFlow<MediaRequestType?>(null)
+    private val mediaHintInputFlow = MutableStateFlow("")
 
     private val _events = MutableSharedFlow<ChatEvent>()
     val events = _events.asSharedFlow()
@@ -72,6 +91,15 @@ class ChatViewModel(
         showWallpaperSheetFlow
     ) { error, editing, deleteConfirm, wallpaperSheet ->
         listOf(error, editing, deleteConfirm, wallpaperSheet)
+    }
+
+    private val dialogStateFlow = combine(
+        showAiKeyGuideFlow,
+        showPhoneUnlockFlow,
+        pendingMediaRequestFlow,
+        mediaHintInputFlow
+    ) { aiGuide, phoneUnlock, mediaReq, mediaHint ->
+        DialogBundle(aiGuide, phoneUnlock, mediaReq, mediaHint)
     }
 
     private val chatDataFlow = combine(
@@ -86,31 +114,40 @@ class ChatViewModel(
     private val inputStateFlow = combine(
         inputTextFlow,
         pendingImagePathFlow,
-        isTypingFlow
-    ) { input, pendingImage, isTyping ->
-        Triple(input, pendingImage, isTyping)
+        isTypingFlow,
+        generatingMediaLabelFlow
+    ) { input, pendingImage, isTyping, mediaLabel ->
+        InputBundle(input, pendingImage, isTyping, mediaLabel)
     }
 
     val uiState: StateFlow<ChatUiState> = combine(
         chatDataFlow,
         inputStateFlow,
-        modalStateFlow
-    ) { bundle, (input, pendingImage, isTyping), modals ->
+        modalStateFlow,
+        dialogStateFlow
+    ) { bundle, inputBundle, modals, dialogs ->
         ChatUiState(
             character = bundle.character,
             messages = bundle.messages,
             gachaCards = bundle.cards,
-            inputText = input,
-            pendingImagePath = pendingImage,
-            isTyping = isTyping,
+            inputText = inputBundle.input,
+            pendingImagePath = inputBundle.pendingImage,
+            isTyping = inputBundle.isTyping,
+            generatingMediaLabel = inputBundle.mediaLabel,
             isApiKeyConfigured = bundle.settings.apiKey.isNotBlank(),
             modelName = bundle.settings.modelName,
             replyStyle = bundle.settings.replyStyle,
             autoVoiceEnabled = bundle.settings.autoVoiceEnabled,
+            diamondBalance = bundle.settings.diamondBalance,
+            claimableDailyCount = bundle.settings.claimableDailyRewardsCount,
             errorMessage = modals[0] as String?,
             editingMessage = modals[1] as ChatMessageEntity?,
             showDeleteLastConfirm = modals[2] as Boolean,
-            showWallpaperSheet = modals[3] as Boolean
+            showWallpaperSheet = modals[3] as Boolean,
+            showAiKeyGuideDialog = dialogs.showAiKeyGuide,
+            showPhoneUnlockDialog = dialogs.showPhoneUnlock,
+            pendingMediaRequest = dialogs.pendingMediaRequest,
+            mediaHintInput = dialogs.mediaHint
         )
     }.stateIn(
         scope = viewModelScope,
@@ -125,8 +162,41 @@ class ChatViewModel(
         val settings: AppSettings
     )
 
+    private data class InputBundle(
+        val input: String,
+        val pendingImage: String?,
+        val isTyping: Boolean,
+        val mediaLabel: String?
+    )
+
+    private data class DialogBundle(
+        val showAiKeyGuide: Boolean,
+        val showPhoneUnlock: Boolean,
+        val pendingMediaRequest: MediaRequestType?,
+        val mediaHint: String
+    )
+
     fun onInputChange(text: String) {
         inputTextFlow.value = text
+    }
+
+    fun openAiKeyGuide() {
+        showAiKeyGuideFlow.value = true
+    }
+
+    fun dismissAiKeyGuide() {
+        showAiKeyGuideFlow.value = false
+    }
+
+    fun activateApiKeyFromGuide(key: String) {
+        val clean = key.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            repository.saveApiKey(clean)
+            showAiKeyGuideFlow.value = false
+            errorMessageFlow.value = null
+            _events.emit(ChatEvent.ShowSnackbar("Kode Akses AI Pribadi aktif! Silakan lanjutkan."))
+        }
     }
 
     fun attachImageFromUri(uri: Uri) {
@@ -204,15 +274,112 @@ class ChatViewModel(
         }
     }
 
+    fun requestOpenCharacterPhone() {
+        if (!uiState.value.isApiKeyConfigured) {
+            showAiKeyGuideFlow.value = true
+            return
+        }
+        showPhoneUnlockFlow.value = true
+    }
+
+    fun dismissPhoneUnlockDialog() {
+        showPhoneUnlockFlow.value = false
+    }
+
+    fun confirmOpenCharacterPhone() {
+        showPhoneUnlockFlow.value = false
+        viewModelScope.launch {
+            repository.spendDiamondsForCharacterPhone().fold(
+                onSuccess = {
+                    _events.emit(ChatEvent.NavigateToPhone(characterId))
+                },
+                onFailure = { err ->
+                    if (err is MissingAiAccessKeyException) {
+                        showAiKeyGuideFlow.value = true
+                    } else {
+                        _events.emit(ChatEvent.ShowSnackbar(err.message ?: "Gagal membuka HP karakter."))
+                    }
+                }
+            )
+        }
+    }
+
+    fun openMediaRequestDialog(type: MediaRequestType) {
+        if (isTypingFlow.value) return
+        if (!uiState.value.isApiKeyConfigured) {
+            showAiKeyGuideFlow.value = true
+            return
+        }
+        mediaHintInputFlow.value = ""
+        pendingMediaRequestFlow.value = type
+    }
+
+    fun dismissMediaRequestDialog() {
+        pendingMediaRequestFlow.value = null
+        mediaHintInputFlow.value = ""
+    }
+
+    fun onMediaHintChange(text: String) {
+        mediaHintInputFlow.value = text
+    }
+
+    fun confirmMediaRequest() {
+        val type = pendingMediaRequestFlow.value ?: return
+        val hint = mediaHintInputFlow.value.trim()
+        pendingMediaRequestFlow.value = null
+        mediaHintInputFlow.value = ""
+
+        if (isTypingFlow.value) return
+        errorMessageFlow.value = null
+        isTypingFlow.value = true
+        generatingMediaLabelFlow.value = when (type) {
+            MediaRequestType.PAP -> "Mengambil foto selfie…"
+            MediaRequestType.VIDEO -> "Merekam video pendek…"
+        }
+
+        viewModelScope.launch {
+            val result = when (type) {
+                MediaRequestType.PAP -> repository.requestCharacterPap(characterId, hint)
+                MediaRequestType.VIDEO -> repository.requestCharacterShortVideo(characterId, hint)
+            }
+            isTypingFlow.value = false
+            generatingMediaLabelFlow.value = null
+            result.fold(
+                onSuccess = { outcome ->
+                    if (outcome.leveledUpTo != null) {
+                        _events.emit(
+                            ChatEvent.ShowSnackbar(
+                                "Tingkat Kedekatan naik ke Level ${outcome.leveledUpTo}!"
+                            )
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    if (err is MissingAiAccessKeyException) {
+                        showAiKeyGuideFlow.value = true
+                    } else {
+                        errorMessageFlow.value = err.message ?: "Gagal memproses media karakter."
+                    }
+                }
+            )
+        }
+    }
+
     fun sendMessage() {
         val text = inputTextFlow.value.trim()
         val imagePath = pendingImagePathFlow.value
         if ((text.isEmpty() && imagePath.isNullOrBlank()) || isTypingFlow.value) return
 
+        if (!uiState.value.isApiKeyConfigured) {
+            showAiKeyGuideFlow.value = true
+            return
+        }
+
         inputTextFlow.value = ""
         pendingImagePathFlow.value = null
         errorMessageFlow.value = null
         isTypingFlow.value = true
+        generatingMediaLabelFlow.value = null
 
         viewModelScope.launch {
             val result = repository.sendMessageAndGetReply(characterId, text, imagePath)
@@ -243,7 +410,11 @@ class ChatViewModel(
                     }
                 },
                 onFailure = { err ->
-                    errorMessageFlow.value = err.message ?: "Gagal mendapatkan balasan dari Gemini."
+                    if (err is MissingAiAccessKeyException) {
+                        showAiKeyGuideFlow.value = true
+                    } else {
+                        errorMessageFlow.value = err.message ?: "Gagal mendapatkan balasan dari Gemini."
+                    }
                 }
             )
         }
@@ -251,8 +422,13 @@ class ChatViewModel(
 
     fun retryLastTurn() {
         if (isTypingFlow.value) return
+        if (!uiState.value.isApiKeyConfigured) {
+            showAiKeyGuideFlow.value = true
+            return
+        }
         errorMessageFlow.value = null
         isTypingFlow.value = true
+        generatingMediaLabelFlow.value = null
 
         viewModelScope.launch {
             val result = repository.retryLastUserTurn(characterId)
@@ -276,7 +452,11 @@ class ChatViewModel(
                     }
                 },
                 onFailure = { err ->
-                    errorMessageFlow.value = err.message ?: "Gagal mengirim ulang permintaan."
+                    if (err is MissingAiAccessKeyException) {
+                        showAiKeyGuideFlow.value = true
+                    } else {
+                        errorMessageFlow.value = err.message ?: "Gagal mengirim ulang permintaan."
+                    }
                 }
             )
         }
@@ -300,6 +480,10 @@ class ChatViewModel(
         viewModelScope.launch {
             repository.editLastMessage(characterId, target.id, trimmed)
             if (regenerateReply && target.role == "user") {
+                if (!uiState.value.isApiKeyConfigured) {
+                    showAiKeyGuideFlow.value = true
+                    return@launch
+                }
                 errorMessageFlow.value = null
                 isTypingFlow.value = true
                 val result = repository.retryLastUserTurn(characterId)
@@ -362,10 +546,10 @@ class ChatViewModel(
         viewModelScope.launch {
             repository.exportCharacterToUri(characterId, uri).fold(
                 onSuccess = {
-                    _events.emit(ChatEvent.ShowSnackbar("Profil karakter diekspor ke JSON."))
+                    _events.emit(ChatEvent.ShowSnackbar("Profil karakter diekspor ke file .velvet."))
                 },
                 onFailure = { err ->
-                    _events.emit(ChatEvent.ShowSnackbar(err.message ?: "Gagal mengekspor JSON."))
+                    _events.emit(ChatEvent.ShowSnackbar(err.message ?: "Gagal mengekspor file karakter."))
                 }
             )
         }
@@ -378,7 +562,7 @@ class ChatViewModel(
                     _events.emit(ChatEvent.LaunchShareJson(uri, name))
                 },
                 onFailure = { err ->
-                    _events.emit(ChatEvent.ShowSnackbar(err.message ?: "Gagal membagikan JSON."))
+                    _events.emit(ChatEvent.ShowSnackbar(err.message ?: "Gagal membagikan file karakter."))
                 }
             )
         }

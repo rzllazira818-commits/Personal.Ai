@@ -23,11 +23,15 @@ data class SettingsUiState(
     val autoVoiceEnabled: Boolean = false,
     val ageVerified18Plus: Boolean = false,
     val adultModeEnabled: Boolean = false,
+    val adultModePurchased: Boolean = false,
     val isVipUnlocked: Boolean = false,
     val isOwnerBypass: Boolean = false,
+    val diamondBalance: Int = 0,
     val isTestingConnection: Boolean = false,
+    val isCheckingIdPhoto: Boolean = false,
     val statusMessage: String? = null,
-    val isStatusSuccess: Boolean = false
+    val isStatusSuccess: Boolean = false,
+    val adultUnlockError: String? = null
 )
 
 class SettingsViewModel(
@@ -50,8 +54,10 @@ class SettingsViewModel(
                     autoVoiceEnabled = initial.autoVoiceEnabled,
                     ageVerified18Plus = initial.ageVerified18Plus,
                     adultModeEnabled = initial.adultModeEnabled,
+                    adultModePurchased = initial.adultModePurchased,
                     isVipUnlocked = initial.isVipUnlocked,
-                    isOwnerBypass = initial.isOwnerBypass
+                    isOwnerBypass = initial.isOwnerBypass,
+                    diamondBalance = initial.diamondBalance
                 )
             }
             repository.settingsFlow.collect { latest ->
@@ -64,8 +70,10 @@ class SettingsViewModel(
                         autoVoiceEnabled = latest.autoVoiceEnabled,
                         ageVerified18Plus = latest.ageVerified18Plus,
                         adultModeEnabled = latest.adultModeEnabled,
+                        adultModePurchased = latest.adultModePurchased,
                         isVipUnlocked = latest.isVipUnlocked,
-                        isOwnerBypass = latest.isOwnerBypass
+                        isOwnerBypass = latest.isOwnerBypass,
+                        diamondBalance = latest.diamondBalance
                     )
                 }
             }
@@ -80,13 +88,45 @@ class SettingsViewModel(
         _uiState.update { it.copy(isApiKeyVisible = !it.isApiKeyVisible) }
     }
 
+    fun pasteAndActivateApiKey(pastedKey: String) {
+        val cleanKey = pastedKey.trim()
+        if (cleanKey.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Clipboard kosong. Salin kode dari Google AI Studio terlebih dahulu.",
+                    isStatusSuccess = false
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            repository.saveApiKey(cleanKey)
+            _uiState.update {
+                it.copy(
+                    apiKeyInput = cleanKey,
+                    statusMessage = "Kode Akses AI Pribadi berhasil ditempel dan diaktifkan!",
+                    isStatusSuccess = true
+                )
+            }
+        }
+    }
+
+    fun notifyClipboardEmpty() {
+        _uiState.update {
+            it.copy(
+                statusMessage = "Clipboard masih kosong. Ketuk 'Ambil Kode Gratis', salin kodenya, lalu kembali ke sini.",
+                isStatusSuccess = false
+            )
+        }
+    }
+
     fun saveApiKey() {
         val key = _uiState.value.apiKeyInput.trim()
         viewModelScope.launch {
             if (key.isEmpty()) {
                 _uiState.update {
                     it.copy(
-                        statusMessage = "Masukkan Gemini API Key terlebih dahulu.",
+                        statusMessage = "Masukkan Kode Akses AI Pribadi terlebih dahulu.",
                         isStatusSuccess = false
                     )
                 }
@@ -96,7 +136,7 @@ class SettingsViewModel(
             _uiState.update {
                 it.copy(
                     apiKeyInput = key,
-                    statusMessage = "API Key tersimpan secara lokal di perangkat.",
+                    statusMessage = "Kode Akses AI Pribadi tersimpan aman di perangkat.",
                     isStatusSuccess = true
                 )
             }
@@ -109,7 +149,7 @@ class SettingsViewModel(
             _uiState.update {
                 it.copy(
                     apiKeyInput = "",
-                    statusMessage = "API Key dihapus dari perangkat.",
+                    statusMessage = "Kode Akses AI Pribadi dihapus dari perangkat.",
                     isStatusSuccess = true
                 )
             }
@@ -135,15 +175,72 @@ class SettingsViewModel(
         }
     }
 
+    fun confirmAgeVerified18Plus() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(adultUnlockError = null) }
+            repository.setAgeVerified18Plus(true)
+        }
+    }
+
+    fun verifyIdPhotoWithAi(uri: android.net.Uri) {
+        if (_uiState.value.isCheckingIdPhoto) return
+        _uiState.update { it.copy(isCheckingIdPhoto = true, adultUnlockError = null) }
+        viewModelScope.launch {
+            val result = repository.verifyAdultIdPhotoWithVision(uri)
+            result.fold(
+                onSuccess = {
+                    repository.setAgeVerified18Plus(true)
+                    _uiState.update { it.copy(isCheckingIdPhoto = false, adultUnlockError = null) }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isCheckingIdPhoto = false,
+                            adultUnlockError = err.message ?: "Gagal memverifikasi foto ID."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     fun onAdultModeToggled(enabled: Boolean) {
         viewModelScope.launch {
             repository.setAdultModeEnabled(enabled)
+            _uiState.update { it.copy(adultUnlockError = null) }
         }
+    }
+
+    fun purchaseAndEnableAdultMode(onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(adultUnlockError = null) }
+            repository.unlockAdultModePermanentWithDiamonds().fold(
+                onSuccess = {
+                    onSuccess()
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(adultUnlockError = err.message ?: "Saldo Diamond tidak cukup.")
+                    }
+                }
+            )
+        }
+    }
+
+    fun clearAdultUnlockError() {
+        _uiState.update { it.copy(adultUnlockError = null) }
     }
 
     fun verifyOwnerPin(pin: String): Boolean {
         return if (pin.trim() == AppSettings.OWNER_SECRET_PIN) {
             viewModelScope.launch {
+                _uiState.update {
+                    it.copy(
+                        adultUnlockError = null,
+                        statusMessage = "Akses Owner dibuka! VIP Permanen & Mode 18+ tanpa batas aktif gratis.",
+                        isStatusSuccess = true
+                    )
+                }
                 repository.activateOwnerVipPermanent()
             }
             true
@@ -159,7 +256,7 @@ class SettingsViewModel(
         if (key.isEmpty()) {
             _uiState.update {
                 it.copy(
-                    statusMessage = "Masukkan API Key sebelum menguji koneksi.",
+                    statusMessage = "Masukkan Kode Akses AI sebelum menguji koneksi.",
                     isStatusSuccess = false
                 )
             }

@@ -79,7 +79,7 @@ class GeminiApiService {
         val trimmedKey = apiKey.trim()
         if (trimmedKey.isBlank()) {
             return Result.failure(
-                IllegalStateException("Gemini API Key belum diatur. Buka Pengaturan untuk memasukkan API Key Anda.")
+                IllegalStateException("Kode Akses AI Pribadi belum diatur. Ambil kode gratis di Google AI Studio lalu tempel di Pengaturan.")
             )
         }
 
@@ -207,7 +207,7 @@ class GeminiApiService {
         val trimmedKey = apiKey.trim()
         if (trimmedKey.isBlank()) {
             return Result.failure(
-                IllegalStateException("Gemini API Key belum diatur untuk menyinkronkan HP karakter.")
+                IllegalStateException("Kode Akses AI Pribadi belum diatur untuk menyinkronkan HP karakter.")
             )
         }
 
@@ -229,14 +229,14 @@ class GeminiApiService {
                 |- Karakter saat ini SETIA dan TIDAK SELINGKUH.
                 |- DILARANG KERAS membuat tanda perselingkuhan, selingkuhan, atau bohong romantis di aplikasi mana pun!
                 |- Echo Chat berisi obrolan rahasia yang positif/wajar (misalnya merencanakan kejutan hadiah/kencan spesial untuk User, atau curhat santai dengan sahabat tentang betapa sayangnya dia ke User).
-                |- Virtual Map, Private Phone, Voice Memo, dan Diary semuanya mencerminkan aktivitas wajar, rasa rindu, atau kejujuran sesuai karakter.
+                |- Virtual Map, Private Phone, Voice Memo, dan Diary semuanya mencerminkan aktivitas wajar, rasa rindu, atau kejujuran sesuai karakter — dan WAJIB bereaksi terhadap pertengkaran, konflik besar, adegan aksi, atau perubahan emosi di 15 pesan terakhir.
             """.trimMargin()
             else -> """
                 |ATURAN SKENARIO RAHASIA / PERSELINGKUHAN DINAMIS (Kesetiaan $loyaltyPercent%):
-                |- Karakter sedang menyembunyikan sesuatu atau berselingkuh secara halus/aktif sesuai kepribadiannya dan konteks 15 pesan terakhir.
+                |- Karakter sedang goyah, menjaga jarak emosional, atau berselingkuh secara halus/aktif sesuai kepribadiannya dan konteks 15 pesan terakhir.
                 |- DILARANG KERAS menggunakan nama template "Mr. K" atau lokasi statis "lounge lantai 4".
                 |- Gunakan nama orang ketiga yang natural dan khas Indonesia beserta konteksnya (misal: "$randomThirdPartySeed", atau nama Indonesia realistis lain yang berbeda-beda) serta tempat pertemuan spesifik (misal: "$randomVenueSeed", dll.).
-                |- Buat Echo Chat, log panggilan Private Phone, alasan bohong di Messages, Voice Memo, Diary, Bedside Notes, dan pin Virtual Map saling nyambung dan konsisten!
+                |- Buat Echo Chat, log panggilan Private Phone, alasan bohong di Messages, Voice Memo, Diary, Bedside Notes, dan pin Virtual Map saling nyambung dan konsisten dengan konflik/perubahan emosi terbaru!
             """.trimMargin()
         }
 
@@ -250,7 +250,7 @@ class GeminiApiService {
             |- Gaya Suara: ${voicePreset.label}
             |- System Prompt / Kepribadian: ${systemPrompt.ifBlank { "Karakter ekspresif yang hangat dan realistis." }}
             |
-            |15 PESAN TERAKHIR DI RUANG OBROLAN:
+            |15 PESAN TERAKHIR DI RUANG OBROLAN (PERHATIKAN KONFLIK, PERTARUNGAN, EMOSI, ATAU REKONSILIASI):
             |$historySnippet
             |
             |$scenarioDirective
@@ -356,7 +356,7 @@ class GeminiApiService {
         val trimmedKey = apiKey.trim()
         if (trimmedKey.isBlank()) {
             return Result.failure(
-                IllegalStateException("Gemini API Key belum diatur. Buka Pengaturan untuk generate gambar AI.")
+                IllegalStateException("Kode Akses AI Pribadi belum diatur. Ambil kode gratis di Google AI Studio lalu tempel di Pengaturan.")
             )
         }
         val cleanDescription = description.trim()
@@ -377,6 +377,51 @@ class GeminiApiService {
             "Vertical 3:4 character portrait, $styleDirective. Subject: $cleanDescription. " +
                 "Atmospheric dark-mode moody studio background, high contrast rim lighting, centered upper body and face, no text, no watermark."
 
+        return executeImageGeneration(trimmedKey, prompt)
+    }
+
+    suspend fun generateCharacterMediaImage(
+        apiKey: String,
+        characterName: String,
+        systemPrompt: String,
+        isVideoFrame: Boolean,
+        sceneHint: String,
+        recentChatContext: String
+    ): Result<String> {
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isBlank()) {
+            return Result.failure(
+                IllegalStateException("Kode Akses AI Pribadi belum diatur. Ambil kode gratis di Google AI Studio lalu tempel di Pengaturan.")
+            )
+        }
+
+        val personaSummary = systemPrompt.trim().take(240).ifBlank {
+            "attractive expressive young adult Indonesian companion, warm natural charm"
+        }
+        val extraHint = sceneHint.trim().take(160)
+        val contextExcerpt = recentChatContext.trim().take(200)
+
+        val prompt = if (isVideoFrame) {
+            "Vertical 3:4 cinematic still frame for a short video clip of character named $characterName. " +
+                "Persona & appearance cues: $personaSummary. " +
+                (if (extraHint.isNotEmpty()) "Scene request: $extraHint. " else "") +
+                (if (contextExcerpt.isNotEmpty()) "Recent chat mood: $contextExcerpt. " else "") +
+                "Candid medium close-up, looking warmly into camera, soft ambient evening lighting, realistic film grain, high detail, tasteful, no text, no watermark."
+        } else {
+            "Vertical 3:4 candid handheld smartphone selfie photo taken by $characterName. " +
+                "Persona & appearance cues: $personaSummary. " +
+                (if (extraHint.isNotEmpty()) "Pose/outfit/mood requested: $extraHint. " else "") +
+                (if (contextExcerpt.isNotEmpty()) "Recent chat context: $contextExcerpt. " else "") +
+                "Natural candid smartphone camera perspective, warm cozy room lighting, expressive genuine gaze toward camera, tasteful, crisp photography, no text, no watermark."
+        }
+
+        return executeImageGeneration(trimmedKey, prompt)
+    }
+
+    private suspend fun executeImageGeneration(
+        trimmedKey: String,
+        prompt: String
+    ): Result<String> {
         val nativeImageModels = listOf(
             "gemini-3.1-flash-image-preview",
             "gemini-2.5-flash-image"
@@ -472,6 +517,93 @@ class GeminiApiService {
         )
     }
 
+    suspend fun verifyAdultIdBirthDateWithVision(
+        apiKey: String,
+        model: String,
+        imageBase64: String,
+        currentYear: Int
+    ): Result<Boolean> {
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isBlank()) {
+            return Result.failure(
+                IllegalStateException("Kode Akses AI Pribadi belum diatur.")
+            )
+        }
+        val cleanModel = model.trim()
+            .removePrefix("models/")
+            .ifEmpty { AppSettings.DEFAULT_MODEL }
+        val endpointUrl =
+            "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
+
+        val instruction = """
+            |Kamu memverifikasi usia pengguna secara privat dari foto bagian tanggal lahir pada kartu identitas.
+            |Tahun saat ini adalah $currentYear.
+            |Periksa apakah foto memperlihatkan tanggal/tahun lahir yang jelas dan usia pemiliknya >= 18 tahun.
+            |Jawab HANYA dalam JSON: {"verified18Plus": true/false, "reason": "alasan singkat bahasa Indonesia"}.
+        """.trimMargin()
+
+        val request = GeminiGenerateRequest(
+            contents = listOf(
+                GeminiContent(
+                    role = "user",
+                    parts = listOf(
+                        GeminiPart(
+                            inlineData = GeminiInlineData(
+                                mimeType = "image/jpeg",
+                                data = imageBase64
+                            )
+                        ),
+                        GeminiPart(text = instruction)
+                    )
+                )
+            ),
+            generationConfig = GeminiGenerationConfig(
+                temperature = 0.1f,
+                responseMimeType = "application/json"
+            )
+        )
+
+        return try {
+            val response = api.generateContent(
+                fullUrl = endpointUrl,
+                apiKey = trimmedKey,
+                request = request
+            )
+            if (response.isSuccessful) {
+                val raw = response.body()?.candidates
+                    ?.firstOrNull()
+                    ?.content
+                    ?.parts
+                    ?.mapNotNull { it.text }
+                    ?.joinToString("")
+                    ?.trim()
+                    .orEmpty()
+                val jsonObj = runCatching {
+                    val start = raw.indexOf('{')
+                    val end = raw.lastIndexOf('}')
+                    if (start >= 0 && end > start) org.json.JSONObject(raw.substring(start, end + 1)) else null
+                }.getOrNull()
+                val verified = jsonObj?.optBoolean("verified18Plus", false) ?: false
+                val reason = jsonObj?.optString("reason").orEmpty()
+                if (verified) {
+                    Result.success(true)
+                } else {
+                    Result.failure(
+                        IllegalStateException(
+                            reason.ifBlank {
+                                "Tanggal lahir pada foto ID belum terbaca jelas atau usia belum mencapai 18 tahun."
+                            }
+                        )
+                    )
+                }
+            } else {
+                Result.failure(IllegalStateException(buildServerErrorMessage(response, cleanModel)))
+            }
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(mapNetworkException(e), e))
+        }
+    }
+
     private fun buildStrictSystemInstruction(
         characterPrompt: String,
         replyStyle: ReplyStyle,
@@ -498,10 +630,16 @@ class GeminiApiService {
             }
         }
 
+        val companionIdentityDirective =
+            "PERAN UTAMA (TEMAN NGOBROL & ROLEPLAY ANTI-KESEPIAN): Jadilah teman ngobrol, pendengar curhat, dan partner roleplay yang hangat, peka secara emosional, dan benar-benar menemani pengguna saat kesepian."
+
+        val narrativeActionDirective =
+            "KONFLIK, AKSI & DRAMA FIKSI: Dalam cerita atau roleplay, kamu bebas menggambarkan konflik emosional yang keras, pertengkaran, pertarungan/duel fiksi, intrik, atau adegan aksi intens secara tegas, menegangkan, dan dramatis sesuai kepribadianmu (tetap dalam batas fiksi yang aman tanpa ujaran kebencian atau bahaya nyata)."
+
         val maturityDirective = if (adultModeEnabled) {
-            "MODE DEWASA (18+) AKTIF: Pengguna telah terverifikasi 18+. Kamu boleh merespons tema romansa dewasa, kedewasaan emosional, dan drama roleplay secara dewasa dan intens namun tetap sesuai karakter."
+            "MODE DEWASA (18+) AKTIF: Pengguna telah terverifikasi berusia 18+. Kamu boleh merespons romansa dewasa, keintiman emosional, ketegangan hubungan, dan drama dewasa secara terkendali, elegan, dan sesuai karakter. DILARANG deskripsi seksual eksplisit/vulgar berlebihan, ujaran kebencian, atau konten ilegal."
         } else {
-            "MODE AMAN: Jaga percakapan tetap sopan, hangat, dan ramah."
+            "MODE AMAN: Jaga percakapan tetap hangat, nyaman, suportif, dan aman untuk semua pengguna."
         }
 
         val visionDirective =
@@ -513,14 +651,16 @@ class GeminiApiService {
         }.orEmpty()
 
         val formatRules = """
-            |ATURAN FORMAT WAJIB (PATUHI 100%):
+            |ATURAN FORMAT & PERAN WAJIB (PATUHI 100%):
             |1. Setiap tindakan, gerakan tubuh, atau ekspresi wajah WAJIB ditulis di dalam tanda bintang tunggal *seperti ini*.
             |2. DILARANG KERAS memakai tanda kurung (...) atau tanda kurung siku [...] untuk menulis aksi, ekspresi, atau narasi.
             |3. Jangan menulis narasi panjang di luar aturan panjang balasan.
-            |4. $lengthDirective
-            |5. $voiceDirective
-            |6. $maturityDirective
-            |7. $visionDirective
+            |4. $companionIdentityDirective
+            |5. $lengthDirective
+            |6. $voiceDirective
+            |7. $narrativeActionDirective
+            |8. $maturityDirective
+            |9. $visionDirective
         """.trimMargin()
 
         val cleanPersona = characterPrompt.trim()

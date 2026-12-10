@@ -1,6 +1,9 @@
 package com.example.ui.chat
 
+import android.net.Uri
 import android.os.Build
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,8 +48,10 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Image
@@ -54,13 +59,17 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -103,8 +112,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -114,8 +125,11 @@ import com.example.data.local.AffinityTier
 import com.example.data.local.CharacterEntity
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.GachaCardEntity
+import com.example.data.preferences.DiamondEconomy
 import com.example.data.preferences.ReplyStyle
+import com.example.ui.components.AiAccessGuideDialog
 import com.example.ui.components.CharacterAvatar
+import com.example.ui.components.DiamondBalancePill
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -130,6 +144,7 @@ fun ChatScreen(
     onOpenPhone: (String) -> Unit,
     onEditCharacter: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenDiamondShop: () -> Unit,
     onShareJsonUri: (android.net.Uri, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -138,6 +153,7 @@ fun ChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var menuExpanded by remember { mutableStateOf(false) }
     var previewImagePath by remember { mutableStateOf<String?>(null) }
+    var previewVideoPath by remember { mutableStateOf<String?>(null) }
 
     val context = LocalContext.current
     val voiceManager = remember(context) { VoiceTtsManager(context) }
@@ -178,6 +194,7 @@ fun ChatScreen(
             when (event) {
                 is ChatEvent.ShowSnackbar -> snackbarHostState.showSnackbar(event.message)
                 is ChatEvent.LaunchShareJson -> onShareJsonUri(event.uri, event.characterName)
+                is ChatEvent.NavigateToPhone -> onOpenPhone(event.characterId)
                 is ChatEvent.SpeakAutoReply -> voiceManager.speakDialogue(
                     messageId = event.messageId,
                     rawContent = event.content,
@@ -314,12 +331,12 @@ fun ChatScreen(
                     actions = {
                         if (character != null) {
                             IconButton(
-                                onClick = { onOpenPhone(character.id) },
+                                onClick = viewModel::requestOpenCharacterPhone,
                                 modifier = Modifier.testTag("open_character_phone_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Smartphone,
-                                    contentDescription = "Buka HP pribadi ${character.name}",
+                                    contentDescription = "Buka HP pribadi ${character.name} (${DiamondEconomy.COST_OPEN_PHONE} Diamond)",
                                     tint = Color.White
                                 )
                             }
@@ -413,7 +430,7 @@ fun ChatScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Ekspor ke File JSON") },
+                                        text = { Text("Ekspor ke File (.velvet)") },
                                         leadingIcon = { Icon(Icons.Rounded.FileUpload, contentDescription = null) },
                                         onClick = {
                                             menuExpanded = false
@@ -422,11 +439,11 @@ fun ChatScreen(
                                                 .replace(Regex("[^a-z0-9]+"), "_")
                                                 .trim('_')
                                                 .ifBlank { "karakter" }
-                                            exportLauncher.launch("${safeName}_persona.json")
+                                            exportLauncher.launch("${safeName}.velvet")
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Bagikan JSON") },
+                                        text = { Text("Bagikan Karakter (.velvet)") },
                                         leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                                         onClick = {
                                             menuExpanded = false
@@ -500,17 +517,17 @@ fun ChatScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Gemini API Key belum diatur.",
+                                    text = "Kode Akses AI Pribadi belum aktif.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                             }
                             TextButton(
-                                onClick = onOpenSettings,
+                                onClick = viewModel::openAiKeyGuide,
                                 modifier = Modifier.testTag("chat_open_settings_button")
                             ) {
                                 Text(
-                                    text = "Atur Key",
+                                    text = "Aktifkan",
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                             }
@@ -518,7 +535,7 @@ fun ChatScreen(
                     }
                 }
 
-                // Compact Reply Style quick chips strip
+                // Compact Quick Action Strip: Diamond pill, Pap/Video requests, and Reply Style chips
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -527,6 +544,69 @@ fun ChatScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    DiamondBalancePill(
+                        balance = uiState.diamondBalance,
+                        claimableCount = uiState.claimableDailyCount,
+                        onClick = onOpenDiamondShop,
+                        testTagName = "chat_diamond_pill"
+                    )
+
+                    AssistChip(
+                        onClick = { viewModel.openMediaRequestDialog(MediaRequestType.PAP) },
+                        enabled = !uiState.isTyping,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.CameraAlt,
+                                contentDescription = null,
+                                tint = Color(0xFFF472B6),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "Minta Pap (${DiamondEconomy.COST_REQUEST_PAP}💎)",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = Color(0x9917132B),
+                            labelColor = Color(0xFFFCE7F3)
+                        ),
+                        border = AssistChipDefaults.assistChipBorder(
+                            enabled = !uiState.isTyping,
+                            borderColor = Color(0x66F472B6)
+                        ),
+                        modifier = Modifier.testTag("chat_request_pap_chip")
+                    )
+
+                    AssistChip(
+                        onClick = { viewModel.openMediaRequestDialog(MediaRequestType.VIDEO) },
+                        enabled = !uiState.isTyping,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Videocam,
+                                contentDescription = null,
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = "Video (${DiamondEconomy.COST_CREATE_VIDEO}💎)",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = Color(0x990D1E2E),
+                            labelColor = Color(0xFFE0F2FE)
+                        ),
+                        border = AssistChipDefaults.assistChipBorder(
+                            enabled = !uiState.isTyping,
+                            borderColor = Color(0x6638BDF8)
+                        ),
+                        modifier = Modifier.testTag("chat_request_video_chip")
+                    )
+
                     ReplyStyle.entries.forEach { styleOption ->
                         val selected = uiState.replyStyle == styleOption
                         val shortLabel = when (styleOption) {
@@ -619,6 +699,7 @@ fun ChatScreen(
                                         )
                                     },
                                     onImageClick = { path -> previewImagePath = path },
+                                    onVideoClick = { path -> previewVideoPath = path },
                                     showLastMessageActions = isLast && !uiState.isTyping,
                                     onEditLastMessage = viewModel::requestEditLastMessage,
                                     onDeleteLastMessage = viewModel::requestDeleteLastMessage
@@ -630,7 +711,8 @@ fun ChatScreen(
                                     TypingIndicatorBubble(
                                         characterName = character?.name ?: "AI",
                                         avatarPath = character?.avatarPath,
-                                        accentColorHex = character?.accentColorHex ?: 0xFF38BDF8L
+                                        accentColorHex = character?.accentColorHex ?: 0xFF38BDF8L,
+                                        statusLabel = uiState.generatingMediaLabel ?: "Sedang mengetik…"
                                     )
                                 }
                             }
@@ -848,6 +930,223 @@ fun ChatScreen(
             }
         }
     }
+
+    // Fullscreen Short Video Player Dialog
+    previewVideoPath?.let { vidPath ->
+        Dialog(
+            onDismissRequest = { previewVideoPath = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xF2050811)),
+                contentAlignment = Alignment.Center
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            val controller = MediaController(ctx)
+                            controller.setAnchorView(this)
+                            setMediaController(controller)
+                            setVideoURI(Uri.fromFile(File(vidPath)))
+                            setOnPreparedListener { mp ->
+                                mp.isLooping = true
+                                start()
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 48.dp)
+                        .aspectRatio(3f / 4f)
+                        .clip(RoundedCornerShape(18.dp))
+                )
+                IconButton(
+                    onClick = { previewVideoPath = null },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(20.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xAA0F172A))
+                        .testTag("close_chat_video_player_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Tutup pemutar video",
+                        tint = Color.White
+                    )
+                }
+            }
+        }
+    }
+
+    // 80 Diamond Confirmation Dialog for HP Pribadi Karakter
+    if (uiState.showPhoneUnlockDialog && character != null) {
+        val cost = DiamondEconomy.COST_OPEN_PHONE
+        val hasEnough = uiState.diamondBalance >= cost
+        AlertDialog(
+            onDismissRequest = viewModel::dismissPhoneUnlockDialog,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Smartphone,
+                    contentDescription = null,
+                    tint = Color(0xFF38BDF8),
+                    modifier = Modifier.size(30.dp)
+                )
+            },
+            title = {
+                Text("Buka HP Pribadi ${character.name}?")
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Mengakses HP pribadi karakter memerlukan $cost Diamond untuk menyinkronkan chat rahasia, diary, voice memo, dan GPS secara langsung.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Saldo Diamond Kamu", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = "${uiState.diamondBalance} 💎",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = if (hasEnough) Color(0xFF38BDF8) else MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (hasEnough) {
+                    Button(
+                        onClick = viewModel::confirmOpenCharacterPhone,
+                        modifier = Modifier.testTag("confirm_unlock_phone_button")
+                    ) {
+                        Icon(Icons.Rounded.Diamond, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Buka ($cost 💎)")
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            viewModel.dismissPhoneUnlockDialog()
+                            onOpenDiamondShop()
+                        },
+                        modifier = Modifier.testTag("phone_go_diamond_shop_button")
+                    ) {
+                        Text("Isi Diamond / Misi")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissPhoneUnlockDialog) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+
+    // Minta Pap (50 Diamond) / Bikin Video Pendek (100 Diamond) Dialog
+    uiState.pendingMediaRequest?.let { mediaType ->
+        val isVideo = mediaType == MediaRequestType.VIDEO
+        val cost = if (isVideo) DiamondEconomy.COST_CREATE_VIDEO else DiamondEconomy.COST_REQUEST_PAP
+        val hasEnough = uiState.diamondBalance >= cost
+        AlertDialog(
+            onDismissRequest = viewModel::dismissMediaRequestDialog,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = {
+                Icon(
+                    imageVector = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.CameraAlt,
+                    contentDescription = null,
+                    tint = if (isVideo) Color(0xFF38BDF8) else Color(0xFFF472B6),
+                    modifier = Modifier.size(30.dp)
+                )
+            },
+            title = {
+                Text(
+                    if (isVideo) "Bikin Video Pendek (${cost} 💎)" else "Minta Pap / Selfie (${cost} 💎)"
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (isVideo) {
+                            "${character?.name ?: "Karakter"} akan membuatkan video pendek berdurasi singkat sesuai permintaanmu menggunakan AI pribadimu."
+                        } else {
+                            "${character?.name ?: "Karakter"} akan mengirimkan foto selfie / Pap sesuai gaya dan suasana obrolan saat ini."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = uiState.mediaHintInput,
+                        onValueChange = viewModel::onMediaHintChange,
+                        label = { Text("Permintaan Pose / Suasana (Opsional)") },
+                        placeholder = {
+                            Text(
+                                if (isVideo) "Misal: Melambai manja di kamar saat malam..." else "Misal: Selfie senyum pakai hoodie..."
+                            )
+                        },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("media_request_hint_input")
+                    )
+                    Text(
+                        text = "Biaya: $cost Diamond • Saldo kamu: ${uiState.diamondBalance} Diamond",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (hasEnough) Color(0xFF38BDF8) else MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            confirmButton = {
+                if (hasEnough) {
+                    Button(
+                        onClick = viewModel::confirmMediaRequest,
+                        modifier = Modifier.testTag("confirm_media_request_button")
+                    ) {
+                        Text(if (isVideo) "Buat Video ($cost 💎)" else "Kirim Pap ($cost 💎)")
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            viewModel.dismissMediaRequestDialog()
+                            onOpenDiamondShop()
+                        },
+                        modifier = Modifier.testTag("media_go_diamond_shop_button")
+                    ) {
+                        Text("Isi Diamond / Misi")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissMediaRequestDialog) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+
+    // 3-step AI Access Guide Popup when AI key is missing
+    if (uiState.showAiKeyGuideDialog) {
+        AiAccessGuideDialog(
+            onActivateKey = viewModel::activateApiKeyFromGuide,
+            onOpenSettings = onOpenSettings,
+            onDismiss = viewModel::dismissAiKeyGuide
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -996,6 +1295,7 @@ private fun ChatMessageBubble(
     isSpeakingThis: Boolean,
     onToggleSpeak: () -> Unit,
     onImageClick: (String) -> Unit,
+    onVideoClick: (String) -> Unit,
     showLastMessageActions: Boolean,
     onEditLastMessage: () -> Unit,
     onDeleteLastMessage: () -> Unit
@@ -1014,6 +1314,9 @@ private fun ChatMessageBubble(
     }
     val imageFile = remember(message.imagePath) {
         message.imagePath?.takeIf { it.isNotBlank() && File(it).exists() }?.let { File(it) }
+    }
+    val videoFile = remember(message.videoPath) {
+        message.videoPath?.takeIf { it.isNotBlank() && File(it).exists() }?.let { File(it) }
     }
 
     Column(
@@ -1070,7 +1373,84 @@ private fun ChatMessageBubble(
                         )
                     }
 
-                    if (imageFile != null) {
+                    if (videoFile != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(3f / 4f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(
+                                    width = 1.dp,
+                                    color = Color(0x6638BDF8),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .background(Color(0xFF090D16))
+                                .clickable { onVideoClick(videoFile.absolutePath) }
+                                .testTag("chat_message_video_${message.id}")
+                        ) {
+                            if (imageFile != null) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(imageFile)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = "Thumbnail video pendek",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0x55090D16)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xCC0284C7),
+                                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.7f)),
+                                    modifier = Modifier.size(56.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = "Putar video pendek",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(32.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Surface(
+                                color = Color(0xCC090D16),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Videocam,
+                                        contentDescription = null,
+                                        tint = Color(0xFF38BDF8),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "VIDEO PENDEK",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                        if (message.content.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    } else if (imageFile != null) {
                         AsyncImage(
                             model = ImageRequest.Builder(context)
                                 .data(imageFile)
@@ -1213,7 +1593,8 @@ private fun ChatMessageBubble(
 private fun TypingIndicatorBubble(
     characterName: String,
     avatarPath: String?,
-    accentColorHex: Long
+    accentColorHex: Long,
+    statusLabel: String = "Sedang mengetik…"
 ) {
     val transition = rememberInfiniteTransition(label = "typing")
     val dot1 by transition.animateFloat(
@@ -1285,7 +1666,7 @@ private fun TypingIndicatorBubble(
                     }
                 }
                 Text(
-                    text = "Sedang mengetik…",
+                    text = statusLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFCBD5E1)
                 )

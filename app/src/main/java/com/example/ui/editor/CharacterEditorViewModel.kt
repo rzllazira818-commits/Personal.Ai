@@ -38,7 +38,10 @@ data class CharacterEditorUiState(
     val aiImagePrompt: String = "",
     val aiImageStyle: String = "Anime Ilustrasi",
     val isGeneratingAiImage: Boolean = false,
-    val aiImageError: String? = null
+    val aiImageError: String? = null,
+    val isApiKeyConfigured: Boolean = false,
+    val showAiKeyGuideDialog: Boolean = false,
+    val isPublic: Boolean = false
 )
 
 class CharacterEditorViewModel(
@@ -55,6 +58,11 @@ class CharacterEditorViewModel(
     val uiState: StateFlow<CharacterEditorUiState> = _uiState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            repository.settingsFlow.collect { settings ->
+                _uiState.update { it.copy(isApiKeyConfigured = settings.apiKey.isNotBlank()) }
+            }
+        }
         if (characterId != null) {
             viewModelScope.launch {
                 val char = repository.getCharacterOnce(characterId)
@@ -74,6 +82,7 @@ class CharacterEditorViewModel(
                             voiceSpeed = char.voiceSpeed,
                             voiceStyleDescription = char.voiceStyleDescription,
                             gachaPoolCards = pool,
+                            isPublic = char.isPublic,
                             isLoading = false
                         )
                     }
@@ -98,6 +107,10 @@ class CharacterEditorViewModel(
 
     fun onAccentColorSelected(colorHex: Long) {
         _uiState.update { it.copy(accentColorHex = colorHex) }
+    }
+
+    fun onVisibilityChange(isPublic: Boolean) {
+        _uiState.update { it.copy(isPublic = isPublic) }
     }
 
     fun onVoicePresetSelected(preset: VoicePreset) {
@@ -221,6 +234,10 @@ class CharacterEditorViewModel(
     }
 
     fun openAiGenerator() {
+        if (!_uiState.value.isApiKeyConfigured) {
+            _uiState.update { it.copy(showAiKeyGuideDialog = true) }
+            return
+        }
         _uiState.update {
             it.copy(
                 showAiGeneratorDialog = true,
@@ -229,6 +246,27 @@ class CharacterEditorViewModel(
                     it.systemPrompt.take(120)
                 }
             )
+        }
+    }
+
+    fun dismissAiKeyGuide() {
+        _uiState.update { it.copy(showAiKeyGuideDialog = false) }
+    }
+
+    fun activateApiKeyFromGuide(key: String) {
+        val clean = key.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            repository.saveApiKey(clean)
+            _uiState.update {
+                it.copy(
+                    isApiKeyConfigured = true,
+                    showAiKeyGuideDialog = false,
+                    showAiGeneratorDialog = true,
+                    aiImageError = null,
+                    aiImagePrompt = it.aiImagePrompt.ifBlank { it.systemPrompt.take(120) }
+                )
+            }
         }
     }
 
@@ -271,9 +309,11 @@ class CharacterEditorViewModel(
                     }
                 },
                 onFailure = { err ->
+                    val needsKey = err is com.example.data.repository.MissingAiAccessKeyException
                     _uiState.update {
                         it.copy(
                             isGeneratingAiImage = false,
+                            showAiKeyGuideDialog = needsKey,
                             aiImageError = err.message ?: "Gagal generate gambar karakter."
                         )
                     }
@@ -303,6 +343,7 @@ class CharacterEditorViewModel(
                 voicePitch = current.voicePitch,
                 voiceSpeed = current.voiceSpeed,
                 voiceStyleDescription = current.voiceStyleDescription,
+                isPublic = current.isPublic,
                 gachaPoolCards = current.gachaPoolCards
             )
             _uiState.update { it.copy(isSaving = false) }

@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,13 +59,19 @@ import com.example.ui.phone.CharacterPhoneScreen
 import com.example.ui.phone.CharacterPhoneViewModel
 import com.example.ui.profile.CharacterProfileScreen
 import com.example.ui.profile.CharacterProfileViewModel
+import com.example.ui.profile.UserProfileScreen
+import com.example.ui.profile.UserProfileViewModel
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
+import com.example.ui.shop.DiamondShopScreen
+import com.example.ui.shop.DiamondShopViewModel
 import com.example.ui.theme.PersonaAITheme
 
 object AppRoutes {
     const val HOME = "home"
+    const val USER_PROFILE = "user_profile"
     const val SETTINGS = "settings"
+    const val DIAMOND_SHOP = "diamond_shop"
     const val CHAT = "chat/{characterId}"
     const val EDITOR = "editor?characterId={characterId}"
     const val PROFILE = "profile/{characterId}"
@@ -102,8 +110,11 @@ fun PersonaAppRoot(repository: PersonaRepository) {
 
     val cameFromChat = currentDestination?.route == AppRoutes.SETTINGS &&
         navController.previousBackStackEntry?.destination?.route == AppRoutes.CHAT
-    val showTopLevelNav = (currentDestination?.route in setOf(AppRoutes.HOME, AppRoutes.SETTINGS)) &&
-        !cameFromChat
+    val showTopLevelNav = (currentDestination?.route in setOf(
+        AppRoutes.HOME,
+        AppRoutes.USER_PROFILE,
+        AppRoutes.SETTINGS
+    )) && !cameFromChat
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 720.dp
@@ -131,6 +142,9 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                         val isHomeSelected = currentDestination?.hierarchy?.any {
                             it.route == AppRoutes.HOME
                         } == true
+                        val isUserProfileSelected = currentDestination?.hierarchy?.any {
+                            it.route == AppRoutes.USER_PROFILE
+                        } == true
                         val isSettingsSelected = currentDestination?.hierarchy?.any {
                             it.route == AppRoutes.SETTINGS
                         } == true
@@ -151,6 +165,24 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             label = { Text("Karakter") },
                             colors = navBarItemColors(),
                             modifier = Modifier.testTag("nav_characters_tab")
+                        )
+
+                        NavigationBarItem(
+                            selected = isUserProfileSelected,
+                            onClick = { navigateTopLevel(AppRoutes.USER_PROFILE) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (isUserProfileSelected) {
+                                        Icons.Rounded.Person
+                                    } else {
+                                        Icons.Outlined.Person
+                                    },
+                                    contentDescription = "Profil"
+                                )
+                            },
+                            label = { Text("Profil") },
+                            colors = navBarItemColors(),
+                            modifier = Modifier.testTag("nav_profile_tab")
                         )
 
                         NavigationBarItem(
@@ -186,6 +218,9 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                         val isHomeSelected = currentDestination?.hierarchy?.any {
                             it.route == AppRoutes.HOME
                         } == true
+                        val isUserProfileSelected = currentDestination?.hierarchy?.any {
+                            it.route == AppRoutes.USER_PROFILE
+                        } == true
                         val isSettingsSelected = currentDestination?.hierarchy?.any {
                             it.route == AppRoutes.SETTINGS
                         } == true
@@ -212,6 +247,30 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             ),
                             modifier = Modifier.testTag("rail_characters_tab")
+                        )
+
+                        NavigationRailItem(
+                            selected = isUserProfileSelected,
+                            onClick = { navigateTopLevel(AppRoutes.USER_PROFILE) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (isUserProfileSelected) {
+                                        Icons.Rounded.Person
+                                    } else {
+                                        Icons.Outlined.Person
+                                    },
+                                    contentDescription = "Profil"
+                                )
+                            },
+                            label = { Text("Profil") },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            modifier = Modifier.testTag("rail_profile_tab")
                         )
 
                         NavigationRailItem(
@@ -263,8 +322,35 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             onOpenSettings = {
                                 navigateTopLevel(AppRoutes.SETTINGS)
                             },
+                            onOpenDiamondShop = {
+                                navController.navigate(AppRoutes.DIAMOND_SHOP)
+                            },
                             onShareJsonUri = { uri, name ->
                                 launchJsonShareChooser(context, uri, name)
+                            }
+                        )
+                    }
+
+                    composable(AppRoutes.USER_PROFILE) {
+                        val userProfileVm: UserProfileViewModel = viewModel(
+                            factory = UserProfileViewModel.Factory(repository)
+                        )
+                        UserProfileScreen(
+                            viewModel = userProfileVm,
+                            onOpenSettings = {
+                                navigateTopLevel(AppRoutes.SETTINGS)
+                            },
+                            onOpenDiamondShop = {
+                                navController.navigate(AppRoutes.DIAMOND_SHOP)
+                            },
+                            onOpenChat = { charId ->
+                                navController.navigate(AppRoutes.chat(charId))
+                            },
+                            onCreateCharacter = {
+                                navController.navigate(AppRoutes.editor())
+                            },
+                            onEditCharacter = { charId ->
+                                navController.navigate(AppRoutes.editor(charId))
                             }
                         )
                     }
@@ -280,7 +366,20 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                                 { navController.popBackStack() }
                             } else {
                                 null
+                            },
+                            onOpenDiamondShop = {
+                                navController.navigate(AppRoutes.DIAMOND_SHOP)
                             }
+                        )
+                    }
+
+                    composable(AppRoutes.DIAMOND_SHOP) {
+                        val shopVm: DiamondShopViewModel = viewModel(
+                            factory = DiamondShopViewModel.Factory(repository)
+                        )
+                        DiamondShopScreen(
+                            viewModel = shopVm,
+                            onNavigateBack = { navController.popBackStack() }
                         )
                     }
 
@@ -340,6 +439,9 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             onOpenSettings = {
                                 navController.navigate(AppRoutes.SETTINGS)
                             },
+                            onOpenDiamondShop = {
+                                navController.navigate(AppRoutes.DIAMOND_SHOP)
+                            },
                             onShareJsonUri = { uri, name ->
                                 launchJsonShareChooser(context, uri, name)
                             }
@@ -369,6 +471,9 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             },
                             onOpenGacha = { id ->
                                 navController.navigate(AppRoutes.gacha(id))
+                            },
+                            onOpenDiamondShop = {
+                                navController.navigate(AppRoutes.DIAMOND_SHOP)
                             }
                         )
                     }
@@ -408,6 +513,9 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             onNavigateBack = { navController.popBackStack() },
                             onEditCharacter = { id ->
                                 navController.navigate(AppRoutes.editor(id))
+                            },
+                            onOpenDiamondShop = {
+                                navController.navigate(AppRoutes.DIAMOND_SHOP)
                             }
                         )
                     }
@@ -446,12 +554,12 @@ private fun navBarItemColors() = NavigationBarItemDefaults.colors(
 
 private fun launchJsonShareChooser(context: Context, uri: Uri, characterName: String) {
     val shareIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "application/json"
+        type = "application/octet-stream"
         putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, "Profil Karakter AI: $characterName")
+        putExtra(Intent.EXTRA_SUBJECT, "Karakter VelvetChat: $characterName")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(
-        Intent.createChooser(shareIntent, "Bagikan Karakter $characterName (JSON)")
+        Intent.createChooser(shareIntent, "Bagikan Karakter $characterName (.velvet)")
     )
 }

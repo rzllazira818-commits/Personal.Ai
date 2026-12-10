@@ -23,8 +23,13 @@ data class HomeUiState(
     val modelName: String = AppSettings.DEFAULT_MODEL,
     val ageVerified18Plus: Boolean = false,
     val adultModeEnabled: Boolean = false,
+    val adultModePurchased: Boolean = false,
     val isVipUnlocked: Boolean = false,
     val isOwnerBypass: Boolean = false,
+    val diamondBalance: Int = 0,
+    val claimableDailyCount: Int = 0,
+    val isCheckingIdPhoto: Boolean = false,
+    val adultVerifyError: String? = null,
     val isLoading: Boolean = true
 )
 
@@ -40,14 +45,18 @@ class HomeViewModel(
 ) : ViewModel() {
 
     private val searchQueryFlow = MutableStateFlow("")
+    private val isCheckingIdPhotoFlow = MutableStateFlow(false)
+    private val adultVerifyErrorFlow = MutableStateFlow<String?>(null)
     private val _events = MutableSharedFlow<HomeEvent>()
     val events = _events.asSharedFlow()
 
     val uiState: StateFlow<HomeUiState> = combine(
         repository.characterSummariesFlow,
         searchQueryFlow,
-        repository.settingsFlow
-    ) { summaries, query, settings ->
+        repository.settingsFlow,
+        isCheckingIdPhotoFlow,
+        adultVerifyErrorFlow
+    ) { summaries, query, settings, checkingId, verifyError ->
         val filtered = if (query.isBlank()) {
             summaries
         } else {
@@ -64,8 +73,13 @@ class HomeViewModel(
             modelName = settings.modelName,
             ageVerified18Plus = settings.ageVerified18Plus,
             adultModeEnabled = settings.adultModeEnabled,
+            adultModePurchased = settings.adultModePurchased,
             isVipUnlocked = settings.isVipUnlocked,
             isOwnerBypass = settings.isOwnerBypass,
+            diamondBalance = settings.diamondBalance,
+            claimableDailyCount = settings.claimableDailyRewardsCount,
+            isCheckingIdPhoto = checkingId,
+            adultVerifyError = verifyError,
             isLoading = false
         )
     }.stateIn(
@@ -80,21 +94,54 @@ class HomeViewModel(
 
     fun confirmAge18Plus() {
         viewModelScope.launch {
+            adultVerifyErrorFlow.value = null
             repository.setAgeVerified18Plus(true)
             _events.emit(HomeEvent.ShowMessage("Verifikasi usia 18+ berhasil disimpan."))
         }
     }
 
-    fun enableAdultMode18Plus() {
+    fun verifyIdPhotoWithAi(uri: Uri) {
+        if (isCheckingIdPhotoFlow.value) return
+        isCheckingIdPhotoFlow.value = true
+        adultVerifyErrorFlow.value = null
         viewModelScope.launch {
-            repository.setAdultModeEnabled(true)
-            _events.emit(HomeEvent.ShowMessage("Mode Dewasa (18+) diaktifkan."))
+            val result = repository.verifyAdultIdPhotoWithVision(uri)
+            isCheckingIdPhotoFlow.value = false
+            result.fold(
+                onSuccess = {
+                    repository.setAgeVerified18Plus(true)
+                    _events.emit(HomeEvent.ShowMessage("Foto ID terverifikasi berusia 18+."))
+                },
+                onFailure = { err ->
+                    adultVerifyErrorFlow.value = err.message ?: "Gagal memverifikasi foto ID."
+                }
+            )
         }
+    }
+
+    fun purchaseAndEnableAdultMode(onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            adultVerifyErrorFlow.value = null
+            repository.unlockAdultModePermanentWithDiamonds().fold(
+                onSuccess = {
+                    _events.emit(HomeEvent.ShowMessage("Mode Dewasa (18+) aktif permanen."))
+                    onSuccess()
+                },
+                onFailure = { err ->
+                    adultVerifyErrorFlow.value = err.message ?: "Saldo Diamond tidak cukup."
+                }
+            )
+        }
+    }
+
+    fun clearAdultVerifyError() {
+        adultVerifyErrorFlow.value = null
     }
 
     fun verifyOwnerPin(pin: String): Boolean {
         return if (pin.trim() == AppSettings.OWNER_SECRET_PIN) {
             viewModelScope.launch {
+                adultVerifyErrorFlow.value = null
                 repository.activateOwnerVipPermanent()
                 _events.emit(HomeEvent.OwnerVipActivated)
                 _events.emit(
@@ -136,10 +183,10 @@ class HomeViewModel(
         viewModelScope.launch {
             repository.exportCharacterToUri(characterId, uri).fold(
                 onSuccess = {
-                    _events.emit(HomeEvent.ShowMessage("Profil karakter berhasil diekspor ke JSON."))
+                    _events.emit(HomeEvent.ShowMessage("Profil karakter berhasil diekspor ke file .velvet."))
                 },
                 onFailure = { err ->
-                    _events.emit(HomeEvent.ShowMessage(err.message ?: "Gagal mengekspor JSON."))
+                    _events.emit(HomeEvent.ShowMessage(err.message ?: "Gagal mengekspor file karakter."))
                 }
             )
         }

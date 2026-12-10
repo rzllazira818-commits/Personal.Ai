@@ -68,6 +68,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.AffinityTier
 import com.example.data.local.GachaCardEntity
+import com.example.data.preferences.DiamondEconomy
+import com.example.ui.components.DiamondBalancePill
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,6 +78,7 @@ fun GachaScreen(
     viewModel: GachaViewModel,
     onNavigateBack: () -> Unit,
     onEditCharacter: (String) -> Unit,
+    onOpenDiamondShop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -113,29 +116,13 @@ fun GachaScreen(
                     }
                 },
                 actions = {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.padding(end = 12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ConfirmationNumber,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "${character?.gachaTickets ?: 0} Tiket",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                    }
+                    DiamondBalancePill(
+                        balance = uiState.diamondBalance,
+                        claimableCount = uiState.claimableDailyCount,
+                        onClick = onOpenDiamondShop,
+                        modifier = Modifier.padding(end = 12.dp),
+                        testTagName = "gacha_diamond_pill"
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
@@ -236,7 +223,7 @@ fun GachaScreen(
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
-                                        text = "Gunakan 1 Tiket Gacha untuk membuka kartu baru.",
+                                        text = "Gunakan ${DiamondEconomy.COST_GACHA_PULL} Diamond untuk menarik 1x kartu baru.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
@@ -263,7 +250,7 @@ fun GachaScreen(
                 }
 
                 val hasEnoughPoolCards = uiState.poolCardCount >= AffinityTier.MIN_GACHA_POOL_SIZE
-                val hasTickets = (character?.gachaTickets ?: 0) > 0
+                val hasEnoughDiamonds = uiState.diamondBalance >= DiamondEconomy.COST_GACHA_PULL
 
                 if (!hasEnoughPoolCards && character != null) {
                     Surface(
@@ -292,8 +279,14 @@ fun GachaScreen(
                 }
 
                 Button(
-                    onClick = viewModel::pullCard,
-                    enabled = !uiState.isPulling && hasTickets && hasEnoughPoolCards,
+                    onClick = {
+                        if (!hasEnoughDiamonds && hasEnoughPoolCards) {
+                            onOpenDiamondShop()
+                        } else {
+                            viewModel.pullCard()
+                        }
+                    },
+                    enabled = !uiState.isPulling && hasEnoughPoolCards,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.secondary,
@@ -313,8 +306,8 @@ fun GachaScreen(
                     Text(
                         text = when {
                             !hasEnoughPoolCards -> "Butuh Min. 5 Kartu (${uiState.poolCardCount}/5)"
-                            hasTickets -> "Tarik Kartu Gacha (1 Tiket)"
-                            else -> "Tiket Habis • Chat untuk Naik Level"
+                            hasEnoughDiamonds -> "Tarik Gacha 1x (${DiamondEconomy.COST_GACHA_PULL} Diamond)"
+                            else -> "Diamond Kurang (Butuh ${DiamondEconomy.COST_GACHA_PULL} 💎 • Isi Saldo)"
                         },
                         style = MaterialTheme.typography.labelLarge
                     )

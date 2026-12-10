@@ -68,7 +68,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.AffinityTier
 import com.example.data.local.GachaCardEntity
+import com.example.data.preferences.DiamondEconomy
 import com.example.ui.components.CharacterAvatar
+import com.example.ui.components.DiamondBalancePill
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,6 +81,7 @@ fun CharacterProfileScreen(
     onEditCharacter: (String) -> Unit,
     onOpenAffinity: (String) -> Unit,
     onOpenGacha: (String) -> Unit,
+    onOpenDiamondShop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -208,18 +211,30 @@ fun CharacterProfileScreen(
                             )
                         }
 
-                        IconButton(
-                            onClick = { onEditCharacter(character.id) },
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color(0x80090D16))
-                                .testTag("profile_edit_button")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "Edit karakter",
-                                tint = Color.White
+                            DiamondBalancePill(
+                                balance = uiState.diamondBalance,
+                                claimableCount = uiState.claimableDailyCount,
+                                onClick = onOpenDiamondShop,
+                                testTagName = "profile_diamond_pill"
                             )
+
+                            IconButton(
+                                onClick = { onEditCharacter(character.id) },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0x80090D16))
+                                    .testTag("profile_edit_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Edit karakter",
+                                    tint = Color.White
+                                )
+                            }
                         }
                     }
 
@@ -380,7 +395,7 @@ fun CharacterProfileScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (gachaUnlocked) {
-                                    "Gacha (${character.gachaTickets})"
+                                    "Gacha (${DiamondEconomy.COST_GACHA_PULL} 💎)"
                                 } else {
                                     "Gacha (${uiState.gachaPoolCount}/5)"
                                 },

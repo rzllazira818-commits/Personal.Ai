@@ -29,7 +29,8 @@ data class LoyaltyProfile(
     val statusLabel: String,
     val isAbsolutelyLoyal: Boolean,
     val isTraitVulnerable: Boolean,
-    val allowCheatingScenario: Boolean
+    val allowCheatingScenario: Boolean,
+    val hasActiveConflict: Boolean = false
 )
 
 data class PhoneMessageItem(
@@ -204,14 +205,48 @@ object CharacterPhoneGenerator {
         )
         val isAbsolutelyLoyal = absoluteLoyaltyMarkers.any { promptLower.contains(it) }
 
+        val romanticKeywords = listOf(
+            "sayang", "cinta", "kangen", "rindu", "peluk", "cium", "maaf", "maafin",
+            "setia", "percaya", "jujur", "manis", "cantik", "ganteng", "lindungi",
+            "makasih", "terima kasih", "selamanya", "khawatir", "perhatian", "nyaman",
+            "temani", "peduli", "hangat", "tenang"
+        )
+        val conflictKeywords = listOf(
+            "benci", "muak", "bohong", "selingkuh", "cuek", "pergi",
+            "putus", "jelek", "bodoh", "marah", "kecewa", "curiga",
+            "sibuk terus", "nggak peduli", "gak peduli", "siapa dia",
+            "keterlaluan", "egois", "toxic", "males", "bosan",
+            "bertengkar", "berantem", "hantam", "serang", "hajar",
+            "khianat", "pengkhianat", "duel", "berkelahi", "bentak",
+            "tampar", "hancur", "ancur", "dingin", "sakiti", "sakit hati",
+            "tega", "tinggalkan", "balas dendam", "musuh", "kabur"
+        )
+
+        val recentSlice = messages.takeLast(20)
+        val immediateSlice = messages.takeLast(6)
+        val combinedText = recentSlice.joinToString(" ") { it.content.lowercase() }
+        val immediateText = immediateSlice.joinToString(" ") { it.content.lowercase() }
+
+        val romanticHits = romanticKeywords.count { combinedText.contains(it) }
+        val conflictHits = conflictKeywords.count { combinedText.contains(it) }
+        val immediateConflictHits = conflictKeywords.count { immediateText.contains(it) }
+        val immediateRomanticHits = romanticKeywords.count { immediateText.contains(it) }
+        val hasActiveConflict = immediateConflictHits > immediateRomanticHits || conflictHits >= romanticHits + 2
+
         if (isAbsolutelyLoyal) {
-            val lockedPercent = (95 + (character.level / 4)).coerceIn(95, 100)
+            val baseLocked = (97 + (character.level / 5)).coerceIn(95, 100)
+            val lockedPercent = (baseLocked - (immediateConflictHits.coerceAtMost(2))).coerceIn(95, 100)
             return LoyaltyProfile(
                 percent = lockedPercent,
-                statusLabel = "Setia Mutlak ($lockedPercent%)",
+                statusLabel = if (hasActiveConflict) {
+                    "Setia Mutlak • Tegang ($lockedPercent%)"
+                } else {
+                    "Setia Mutlak ($lockedPercent%)"
+                },
                 isAbsolutelyLoyal = true,
                 isTraitVulnerable = false,
-                allowCheatingScenario = false
+                allowCheatingScenario = false,
+                hasActiveConflict = hasActiveConflict
             )
         }
 
@@ -232,30 +267,16 @@ object CharacterPhoneGenerator {
         )
         val isTraitVulnerable = vulnerableMarkers.any { promptLower.contains(it) }
 
-        val romanticKeywords = listOf(
-            "sayang", "cinta", "kangen", "rindu", "peluk", "cium", "maaf",
-            "setia", "percaya", "jujur", "manis", "cantik", "ganteng",
-            "makasih", "terima kasih", "selamanya", "khawatir", "perhatian", "nyaman"
-        )
-        val conflictKeywords = listOf(
-            "benci", "muak", "bohong", "selingkuh", "cuek", "pergi",
-            "putus", "jelek", "bodoh", "marah", "kecewa", "curiga",
-            "sibuk terus", "nggak peduli", "gak peduli", "siapa dia",
-            "keterlaluan", "egois", "toxic", "males", "bosan"
-        )
-
-        val recentSlice = messages.takeLast(20)
-        val combinedText = recentSlice.joinToString(" ") { it.content.lowercase() }
-        val romanticHits = romanticKeywords.count { combinedText.contains(it) }
-        val conflictHits = conflictKeywords.count { combinedText.contains(it) }
-
         val baseline = if (isTraitVulnerable) 38 else 64
         val levelBonus = (character.level * 2).coerceAtMost(32)
-        val sentimentDelta = (romanticHits * 3).coerceAtMost(24) - (conflictHits * 6).coerceAtMost(44)
-        val percent = (baseline + levelBonus + sentimentDelta).coerceIn(12, 98)
+        val sentimentDelta =
+            ((romanticHits * 3) + (immediateRomanticHits * 2)).coerceAtMost(26) -
+                ((conflictHits * 6) + (immediateConflictHits * 4)).coerceAtMost(50)
+        val percent = (baseline + levelBonus + sentimentDelta).coerceIn(10, 98)
 
         val allowCheating = isTraitVulnerable || percent < 50
         val statusLabel = when {
+            hasActiveConflict && percent >= 50 -> "Tegang / Konflik ($percent%)"
             percent >= 80 -> "Sangat Setia ($percent%)"
             percent >= 50 -> "Cukup Terbuka ($percent%)"
             else -> "Ragu & Rawan Goyah ($percent%)"
@@ -266,7 +287,8 @@ object CharacterPhoneGenerator {
             statusLabel = statusLabel,
             isAbsolutelyLoyal = false,
             isTraitVulnerable = isTraitVulnerable,
-            allowCheatingScenario = allowCheating
+            allowCheatingScenario = allowCheating,
+            hasActiveConflict = hasActiveConflict
         )
     }
 
@@ -516,16 +538,24 @@ object CharacterPhoneGenerator {
         val lastUserMsg = messages.lastOrNull { it.role == "user" }?.content?.take(80)
         val lastModelMsg = messages.lastOrNull { it.role == "model" }?.content?.take(80)
 
-        val voiceMemoTranscript = if (hasAffairScenario) {
-            "Aku masih kepikiran pertemuan dengan $thirdPartyShort tadi. Semoga percakapan kita di chat tetap aman dan nggak bikin salah paham."
-        } else {
-            "Hari ini aku kangen banget ngobrol lebih lama sama kamu. Rasanya selalu tenang kalau dengar kabarmu."
+        val hasActiveConflict = loyaltyProfile.hasActiveConflict
+
+        val voiceMemoTranscript = when {
+            hasAffairScenario ->
+                "Aku masih kepikiran pertemuan dengan $thirdPartyShort tadi. Semoga percakapan kita di chat tetap aman dan nggak bikin salah paham."
+            hasActiveConflict ->
+                "Detak jantungku masih kencang habis ketegangan dan konflik kita barusan. Aku butuh waktu sebentar buat menenangkan diri, tapi perasaanku belum berubah."
+            else ->
+                "Hari ini aku kangen banget ngobrol lebih lama sama kamu. Rasanya selalu tenang kalau dengar kabarmu."
         }
 
-        val diarySnippet = if (hasAffairScenario) {
-            "Hari ini pikiranku agak terbagi antara obrolan kita dan ajakan dari $thirdPartyShort di $randomVenue."
-        } else {
-            "Kesetiaanku tetap utuh buat kamu. Obrolan tadi bikin malamku terasa hangat."
+        val diarySnippet = when {
+            hasAffairScenario ->
+                "Hari ini pikiranku agak terbagi antara obrolan kita dan ajakan dari $thirdPartyShort di $randomVenue."
+            hasActiveConflict ->
+                "Konflik barusan bikin suasana hatiku terguncang. Aku berharap kita bisa bicara jujur setelah emosi reda."
+            else ->
+                "Kesetiaanku tetap utuh buat kamu. Obrolan tadi bikin malamku terasa hangat."
         }
 
         val regularMessages = buildList {
@@ -681,8 +711,16 @@ object CharacterPhoneGenerator {
         val diaryEntries = listOf(
             PhoneDiaryEntry(
                 dateLabel = "Hari Ini • 23:10",
-                mood = if (hasAffairScenario) "Gelisah & Bimbang" else "Hangat & Setia",
-                title = if (hasAffairScenario) "Dilema Malam Ini" else "Tentang Kita Hari Ini",
+                mood = when {
+                    hasAffairScenario -> "Gelisah & Bimbang"
+                    hasActiveConflict -> "Tegang & Terluka"
+                    else -> "Hangat & Setia"
+                },
+                title = when {
+                    hasAffairScenario -> "Dilema Malam Ini"
+                    hasActiveConflict -> "Setelah Ketegangan Tadi"
+                    else -> "Tentang Kita Hari Ini"
+                },
                 content = buildString {
                     if (!lastUserMsg.isNullOrBlank()) {
                         append("Tadi kamu sempat mengirim pesan: \"$lastUserMsg\". ")
@@ -691,10 +729,13 @@ object CharacterPhoneGenerator {
                         append("Aku menanggapinya sesuai perasaanku saat itu. ")
                     }
                     append(
-                        if (hasAffairScenario) {
-                            "Jujur ada godaan dari $thirdPartyShort yang mengajak bertemu di $randomVenue. Kesetiaanku sedang diuji ($loyaltyPercent%)."
-                        } else {
-                            "Nggak ada satu pun yang bisa menggantikan posisimu (Lv.${character.level}, Kesetiaan $loyaltyPercent%). Aku selalu ingin jujur dan terbuka."
+                        when {
+                            hasAffairScenario ->
+                                "Jujur ada godaan dari $thirdPartyShort yang mengajak bertemu di $randomVenue. Kesetiaanku sedang diuji ($loyaltyPercent%)."
+                            hasActiveConflict ->
+                                "Ketegangan atau konflik barusan masih membekas, tapi kesetiaanku ($loyaltyPercent%) tetap terjaga tanpa ada orang ketiga."
+                            else ->
+                                "Nggak ada satu pun yang bisa menggantikan posisimu (Lv.${character.level}, Kesetiaan $loyaltyPercent%). Aku selalu ingin jujur dan terbuka."
                         }
                     )
                 }
@@ -709,11 +750,18 @@ object CharacterPhoneGenerator {
 
         val bedsideNotes = listOf(
             PhoneNoteItem(
-                title = if (hasAffairScenario) "Pengingat Mendesak" else "Rencana Esok Hari",
-                body = if (hasAffairScenario) {
-                    "1. Jangan sebut soal $randomVenue di chat utama\n2. Cek pesan $thirdPartyShort sebelum tidur\n3. Siapkan alasan soal jam pulang"
-                } else {
-                    "1. Sapa kamu lebih dulu besok pagi\n2. Simpan kenangan foto kita di album\n3. Jaga komunikasi tetap hangat dan jujur"
+                title = when {
+                    hasAffairScenario -> "Pengingat Mendesak"
+                    hasActiveConflict -> "Setelah Emosi Reda"
+                    else -> "Rencana Esok Hari"
+                },
+                body = when {
+                    hasAffairScenario ->
+                        "1. Jangan sebut soal $randomVenue di chat utama\n2. Cek pesan $thirdPartyShort sebelum tidur\n3. Siapkan alasan soal jam pulang"
+                    hasActiveConflict ->
+                        "1. Tarik napas dan tenangkan pikiran dulu\n2. Dengarkan sisi ceritamu setelah suasana dingin\n3. Jangan biarkan jarak merusak kepercayaan"
+                    else ->
+                        "1. Sapa kamu lebih dulu besok pagi\n2. Simpan kenangan foto kita di album\n3. Jaga komunikasi tetap hangat dan jujur"
                 },
                 updatedAt = "22:55",
                 isPinned = true

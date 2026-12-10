@@ -19,6 +19,8 @@ data class GachaUiState(
     val character: CharacterEntity? = null,
     val cards: List<GachaCardEntity> = emptyList(),
     val poolCardCount: Int = 0,
+    val diamondBalance: Int = 0,
+    val claimableDailyCount: Int = 0,
     val isPulling: Boolean = false,
     val newlyPulledCard: GachaCardEntity? = null,
     val errorMessage: String? = null
@@ -39,9 +41,10 @@ class GachaViewModel(
     private val characterDataFlow = combine(
         repository.observeCharacter(characterId),
         repository.observeGachaCards(characterId),
-        repository.observeGachaPool(characterId)
-    ) { character, cards, poolCards ->
-        Triple(character, cards, poolCards.size)
+        repository.observeGachaPool(characterId),
+        repository.settingsFlow
+    ) { character, cards, poolCards, settings ->
+        GachaBundle(character, cards, poolCards.size, settings.diamondBalance, settings.claimableDailyRewardsCount)
     }
 
     private val pullStageFlow = combine(
@@ -55,11 +58,13 @@ class GachaViewModel(
     val uiState: StateFlow<GachaUiState> = combine(
         characterDataFlow,
         pullStageFlow
-    ) { (character, cards, poolCount), (isPulling, pulledCard, error) ->
+    ) { bundle, (isPulling, pulledCard, error) ->
         GachaUiState(
-            character = character,
-            cards = cards,
-            poolCardCount = poolCount,
+            character = bundle.character,
+            cards = bundle.cards,
+            poolCardCount = bundle.poolCount,
+            diamondBalance = bundle.diamondBalance,
+            claimableDailyCount = bundle.claimableCount,
             isPulling = isPulling,
             newlyPulledCard = pulledCard,
             errorMessage = error
@@ -68,6 +73,14 @@ class GachaViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = GachaUiState()
+    )
+
+    private data class GachaBundle(
+        val character: CharacterEntity?,
+        val cards: List<GachaCardEntity>,
+        val poolCount: Int,
+        val diamondBalance: Int,
+        val claimableCount: Int
     )
 
     fun pullCard() {

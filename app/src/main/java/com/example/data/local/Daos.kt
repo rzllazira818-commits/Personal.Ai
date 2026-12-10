@@ -47,6 +47,9 @@ interface CharacterDao {
         updatedAt: Long
     )
 
+    @Query("UPDATE characters SET isPublic = :isPublic, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateVisibility(id: String, isPublic: Boolean, updatedAt: Long)
+
     @Query("DELETE FROM characters WHERE id = :id")
     suspend fun deleteCharacterById(id: String)
 }
@@ -80,6 +83,9 @@ interface ChatMessageDao {
 
 @Dao
 interface GachaCardDao {
+    @Query("SELECT * FROM gacha_cards ORDER BY obtainedAt DESC")
+    fun getAllCards(): Flow<List<GachaCardEntity>>
+
     @Query("SELECT * FROM gacha_cards WHERE characterId = :characterId ORDER BY obtainedAt DESC")
     fun getCardsForCharacter(characterId: String): Flow<List<GachaCardEntity>>
 

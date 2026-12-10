@@ -38,7 +38,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -60,6 +62,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -86,6 +89,7 @@ import com.example.data.local.AffinityTier
 import com.example.data.local.GachaPoolCardEntity
 import com.example.data.local.VoicePreset
 import com.example.ui.chat.VoiceTtsManager
+import com.example.ui.components.AiAccessGuideDialog
 import com.example.ui.components.CharacterAvatar
 import com.example.ui.theme.CharacterAccentOptions
 import java.io.File
@@ -490,6 +494,56 @@ fun CharacterEditorScreen(
                     onRemoveCard = viewModel::removePoolCard
                 )
 
+                // Character Visibility Card (Pribadi / Publik)
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isPublic) Icons.Rounded.Public else Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = if (uiState.isPublic) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = if (uiState.isPublic) "Status: Publik" else "Status: Pribadi",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = if (uiState.isPublic) {
+                                        "Ditampilkan di tab Publik pada profil akunmu."
+                                    } else {
+                                        "Hanya tersimpan di tab Pribadi pada profilmu."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Switch(
+                            checked = uiState.isPublic,
+                            onCheckedChange = viewModel::onVisibilityChange,
+                            modifier = Modifier.testTag("character_visibility_switch")
+                        )
+                    }
+                }
+
                 Button(
                     onClick = { viewModel.saveCharacter(onCharacterSaved) },
                     enabled = !uiState.isSaving,
@@ -528,6 +582,13 @@ fun CharacterEditorScreen(
             onStyleSelected = viewModel::onAiStyleSelected,
             onGenerate = viewModel::generateAiPortrait,
             onDismiss = viewModel::dismissAiGenerator
+        )
+    }
+
+    if (uiState.showAiKeyGuideDialog) {
+        AiAccessGuideDialog(
+            onActivateKey = viewModel::activateApiKeyFromGuide,
+            onDismiss = viewModel::dismissAiKeyGuide
         )
     }
 }

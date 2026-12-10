@@ -19,6 +19,8 @@ data class CharacterProfileUiState(
     val messageCount: Int = 0,
     val gachaCards: List<GachaCardEntity> = emptyList(),
     val gachaPoolCount: Int = 0,
+    val diamondBalance: Int = 0,
+    val claimableDailyCount: Int = 0,
     val isLoading: Boolean = true
 )
 
@@ -34,13 +36,16 @@ class CharacterProfileViewModel(
         repository.observeCharacter(characterId),
         repository.observeMessages(characterId),
         repository.observeGachaCards(characterId),
-        repository.observeGachaPool(characterId)
-    ) { character, chatMessages, cards, poolCards ->
+        repository.observeGachaPool(characterId),
+        repository.settingsFlow
+    ) { character, chatMessages, cards, poolCards, settings ->
         CharacterProfileUiState(
             character = character,
             messageCount = chatMessages.size,
             gachaCards = cards,
             gachaPoolCount = poolCards.size,
+            diamondBalance = settings.diamondBalance,
+            claimableDailyCount = settings.claimableDailyRewardsCount,
             isLoading = false
         )
     }.stateIn(

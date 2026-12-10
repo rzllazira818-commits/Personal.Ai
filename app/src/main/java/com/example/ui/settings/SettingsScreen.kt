@@ -2,6 +2,8 @@ package com.example.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -25,11 +28,11 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WorkspacePremium
@@ -52,6 +55,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,12 +65,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.preferences.AppSettings
+import com.example.data.preferences.DiamondEconomy
 import com.example.data.preferences.ReplyStyle
+import com.example.ui.components.AdultVerificationDialog
+import com.example.ui.components.AiAccessGuideStepsCard
+import com.example.ui.components.DiamondBalancePill
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -73,11 +83,17 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onNavigateBack: (() -> Unit)? = null,
+    onOpenDiamondShop: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val hasSavedKey = uiState.savedApiKey.isNotBlank()
     var showAdultConfirmDialog by remember { mutableStateOf(false) }
+    var showOwnerPinDialog by remember { mutableStateOf(false) }
+    var ownerPinInput by remember { mutableStateOf("") }
+    var ownerPinError by remember { mutableStateOf<String?>(null) }
+    var aboutTapCount by remember { mutableIntStateOf(0) }
+    var lastAboutTapMs by remember { mutableLongStateOf(0L) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -98,36 +114,51 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    if (onNavigateBack != null) {
-                        IconButton(
-                            onClick = onNavigateBack,
-                            modifier = Modifier.testTag("settings_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Kembali ke obrolan"
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (onNavigateBack != null) {
+                            IconButton(
+                                onClick = onNavigateBack,
+                                modifier = Modifier.testTag("settings_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Kembali ke obrolan"
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "Pengaturan",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Atur Kode Akses AI Pribadi tanpa key bawaan dan preferensi aplikasi.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    Column {
-                        Text(
-                            text = "Pengaturan",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Kelola Gemini API Key pribadi (BYOK) dan preferensi model secara lokal.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    DiamondBalancePill(
+                        balance = uiState.diamondBalance,
+                        onClick = onOpenDiamondShop,
+                        testTagName = "settings_diamond_pill"
+                    )
                 }
 
-                // BYOK API Key Card
+                // Personal AI Access Key Card (No Built-in Key)
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -143,7 +174,10 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Key,
                                     contentDescription = null,
@@ -151,7 +185,7 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Bring Your Own Key (BYOK)",
+                                    text = "Kode Akses AI Pribadi",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                             }
@@ -165,7 +199,7 @@ fun SettingsScreen(
                                 }
                             ) {
                                 Text(
-                                    text = if (hasSavedKey) "Aktif" else "Kosong",
+                                    text = if (hasSavedKey) "Aktif" else "Belum Diatur",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (hasSavedKey) {
                                         MaterialTheme.colorScheme.onTertiaryContainer
@@ -176,6 +210,18 @@ fun SettingsScreen(
                                 )
                             }
                         }
+
+                        Text(
+                            text = "Seluruh obrolan, generate Pap/Video, dan sinkronisasi HP karakter memakai kuota gratis akun Google Anda sendiri.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        // 3-step beginner-friendly guide
+                        AiAccessGuideStepsCard(
+                            onActivateKey = viewModel::pasteAndActivateApiKey,
+                            onEmptyClipboard = viewModel::notifyClipboardEmpty
+                        )
 
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -265,7 +311,7 @@ fun SettingsScreen(
                         OutlinedTextField(
                             value = uiState.apiKeyInput,
                             onValueChange = viewModel::onApiKeyInputChange,
-                            label = { Text("Gemini API Key") },
+                            label = { Text("Kode Akses AI Pribadi (Gemini API Key)") },
                             placeholder = { Text("AIzaSy...") },
                             singleLine = true,
                             visualTransformation = if (uiState.isApiKeyVisible) {
@@ -285,9 +331,9 @@ fun SettingsScreen(
                                             Icons.Rounded.Visibility
                                         },
                                         contentDescription = if (uiState.isApiKeyVisible) {
-                                            "Sembunyikan API Key"
+                                            "Sembunyikan Kode Akses"
                                         } else {
-                                            "Tampilkan API Key"
+                                            "Tampilkan Kode Akses"
                                         }
                                     )
                                 }
@@ -322,7 +368,7 @@ fun SettingsScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Simpan Key")
+                                Text("Simpan Kode")
                             }
 
                             FilledTonalButton(
@@ -364,7 +410,7 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "Hapus API Key",
+                                    text = "Hapus Kode Akses",
                                     color = MaterialTheme.colorScheme.error
                                 )
                             }
@@ -617,7 +663,11 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (uiState.isVipUnlocked) Color(0x80FBBF24) else MaterialTheme.colorScheme.outline
+                        color = if (uiState.isVipUnlocked || uiState.adultModePurchased) {
+                            Color(0x80FBBF24)
+                        } else {
+                            MaterialTheme.colorScheme.outline
+                        }
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -638,7 +688,7 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Status VIP & Mode Dewasa",
+                                    text = "Status VIP & Mode Dewasa (18+)",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                             }
@@ -651,6 +701,7 @@ fun SettingsScreen(
                                     text = when {
                                         uiState.isVipUnlocked && uiState.isOwnerBypass -> "VIP OWNER"
                                         uiState.isVipUnlocked -> "VIP PERMANEN"
+                                        uiState.adultModePurchased -> "18+ TERBUKA"
                                         else -> "STANDAR"
                                     },
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -671,10 +722,11 @@ fun SettingsScreen(
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(
-                                    text = if (uiState.isVipUnlocked) {
-                                        "Terbuka tanpa batas dengan akses VIP Permanen."
-                                    } else {
-                                        "Aktifkan dialog roleplay romansa dewasa (khusus 18+)."
+                                    text = when {
+                                        uiState.isVipUnlocked -> "Terbuka permanen tanpa batas (VIP)."
+                                        !uiState.ageVerified18Plus -> "Terkunci Verifikasi 18+ (Tanggal Lahir, Foto ID, atau Kode Akses). Opsional — romansa dewasa terkendali."
+                                        uiState.adultModePurchased -> "Terverifikasi & terbuka permanen! Ketuk untuk menyalakan/mematikan."
+                                        else -> "Usia 18+ terverifikasi • Buka Permanen seharga ${DiamondEconomy.COST_ADULT_MODE_PERMANENT} Diamond."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -684,13 +736,67 @@ fun SettingsScreen(
                             Switch(
                                 checked = uiState.adultModeEnabled,
                                 onCheckedChange = { wantEnable ->
-                                    if (wantEnable && !uiState.ageVerified18Plus) {
-                                        showAdultConfirmDialog = true
+                                    if (wantEnable) {
+                                        if (uiState.ageVerified18Plus && (uiState.isVipUnlocked || uiState.adultModePurchased)) {
+                                            viewModel.onAdultModeToggled(true)
+                                        } else {
+                                            viewModel.clearAdultUnlockError()
+                                            showAdultConfirmDialog = true
+                                        }
                                     } else {
-                                        viewModel.onAdultModeToggled(wantEnable)
+                                        viewModel.onAdultModeToggled(false)
                                     }
                                 },
                                 modifier = Modifier.testTag("settings_adult_mode_switch")
+                            )
+                        }
+                    }
+                }
+
+                // About VelvetChat Positioning Card
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "VelvetChat",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        val now = System.currentTimeMillis()
+                                        aboutTapCount = if (now - lastAboutTapMs <= 3500L) aboutTapCount + 1 else 1
+                                        lastAboutTapMs = now
+                                        if (aboutTapCount >= 5) {
+                                            aboutTapCount = 0
+                                            ownerPinInput = ""
+                                            ownerPinError = null
+                                            showOwnerPinDialog = true
+                                        }
+                                    }
+                                    .testTag("settings_about_velvet_title")
+                            )
+                            Text(
+                                text = "Teman ngobrol, curhat, dan partner roleplay harian untuk menemani di saat kesepian. Mendukung alur cerita drama hingga pertarungan/aksi fiksi yang bebas mengalir, dengan Mode Dewasa (18+) opsional yang tetap terkunci verifikasi.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -720,7 +826,7 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = "Daftar karakter, foto profil, riwayat chat, dan Gemini API Key Anda disimpan langsung di memori internal perangkat. Tidak ada server perantara.",
+                                text = "Daftar karakter, foto profil, riwayat chat, saldo Diamond, dan Kode Akses AI Anda disimpan langsung di memori internal perangkat.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -734,40 +840,102 @@ fun SettingsScreen(
     }
 
     if (showAdultConfirmDialog) {
+        AdultVerificationDialog(
+            isAgeVerified18Plus = uiState.ageVerified18Plus,
+            hasPermanentAdultAccess = uiState.isVipUnlocked || uiState.adultModePurchased,
+            diamondBalance = uiState.diamondBalance,
+            isApiKeyConfigured = hasSavedKey,
+            isCheckingIdPhoto = uiState.isCheckingIdPhoto,
+            externalError = uiState.adultUnlockError,
+            onVerifyAgeSuccess = {
+                viewModel.confirmAgeVerified18Plus()
+            },
+            onCheckIdPhotoWithAi = { uri ->
+                viewModel.verifyIdPhotoWithAi(uri)
+            },
+            onPurchaseAdultModeWithDiamonds = {
+                if (uiState.isVipUnlocked || uiState.adultModePurchased) {
+                    viewModel.onAdultModeToggled(true)
+                    showAdultConfirmDialog = false
+                } else {
+                    viewModel.purchaseAndEnableAdultMode {
+                        showAdultConfirmDialog = false
+                    }
+                }
+            },
+            onVerifyOwnerPin = { pin ->
+                val ok = viewModel.verifyOwnerPin(pin)
+                if (ok) {
+                    showAdultConfirmDialog = false
+                }
+                ok
+            },
+            onOpenDiamondShop = onOpenDiamondShop,
+            onDismiss = {
+                showAdultConfirmDialog = false
+                viewModel.clearAdultUnlockError()
+            }
+        )
+    }
+
+    if (showOwnerPinDialog) {
         AlertDialog(
-            onDismissRequest = { showAdultConfirmDialog = false },
+            onDismissRequest = { showOwnerPinDialog = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = {
                 Icon(
-                    imageVector = Icons.Rounded.VerifiedUser,
+                    imageVector = Icons.Rounded.WorkspacePremium,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
+                    tint = Color(0xFFFBBF24),
                     modifier = Modifier.size(30.dp)
                 )
             },
             title = {
-                Text("Konfirmasi Usia 18+", style = MaterialTheme.typography.titleLarge)
+                Text("Jalur Pintas Owner", style = MaterialTheme.typography.titleLarge)
             },
             text = {
-                Text(
-                    text = "Mode Dewasa hanya diperuntukkan bagi pengguna berusia 18 tahun ke atas. Pastikan Anda memenuhi batas usia sebelum mengaktifkannya.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Masukkan PIN rahasia pembuat aplikasi untuk membuka VIP Permanen & Mode 18+ tanpa batas secara gratis.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = ownerPinInput,
+                        onValueChange = {
+                            ownerPinInput = it
+                            ownerPinError = null
+                        },
+                        label = { Text("PIN Owner") },
+                        placeholder = { Text("••••") },
+                        singleLine = true,
+                        isError = ownerPinError != null,
+                        supportingText = ownerPinError?.let { err -> { Text(err) } },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_owner_pin_input")
+                    )
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.onAdultModeToggled(true)
-                        showAdultConfirmDialog = false
+                        if (viewModel.verifyOwnerPin(ownerPinInput)) {
+                            showOwnerPinDialog = false
+                        } else {
+                            ownerPinError = "PIN salah. Coba lagi."
+                        }
                     },
-                    modifier = Modifier.testTag("settings_confirm_adult_18_button")
+                    modifier = Modifier.testTag("settings_owner_pin_confirm")
                 ) {
-                    Text("Saya 18+, Aktifkan")
+                    Text("Buka VIP")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAdultConfirmDialog = false }) {
+                TextButton(onClick = { showOwnerPinDialog = false }) {
                     Text("Batal")
                 }
             }

@@ -1,6 +1,6 @@
 {
   "name": "VelvetChat",
-  "description": "Aplikasi chat AI multi-karakter dark-mode imersif bergaya VelvetChat dengan wallpaper ruang obrolan, generator potret AI, suara karakter TTS, tingkat kedekatan, dan koleksi kartu gacha.",
+  "description": "Aplikasi teman ngobrol, curhat, dan roleplay karakter AI anti-kesepian dalam mode gelap elegan, dilengkapi sistem Diamond, misi harian, HP pribadi karakter, suara custom, serta Mode Dewasa (18+) opsional terkunci verifikasi.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

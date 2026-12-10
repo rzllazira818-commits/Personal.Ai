@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.data.json.AvatarStorageHelper
 import com.example.data.json.CharacterJsonCodec
+import com.example.data.json.VideoClipGenerator
 import com.example.data.local.AffinityTier
 import com.example.data.local.CharacterDao
 import com.example.data.local.CharacterEntity
@@ -16,6 +17,7 @@ import com.example.data.local.GachaPoolCardDao
 import com.example.data.local.GachaPoolCardEntity
 import com.example.data.local.VoicePreset
 import com.example.data.preferences.AppSettings
+import com.example.data.preferences.DiamondEconomy
 import com.example.data.preferences.ReplyStyle
 import com.example.data.preferences.SettingsDataStore
 import com.example.data.remote.ChatTurnInput
@@ -28,6 +30,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
+
+class MissingAiAccessKeyException :
+    IllegalStateException("Kode Akses AI Pribadi belum diatur. Ambil kode gratis di Google AI Studio lalu tempel di Pengaturan.")
 
 data class CharacterSummary(
     val character: CharacterEntity,
@@ -64,6 +69,9 @@ class PersonaRepository(
             val lastMsg = msgs.lastOrNull()
             val preview = when {
                 lastMsg == null -> char.greeting.takeIf { it.isNotBlank() }
+                !lastMsg.videoPath.isNullOrBlank() && lastMsg.content.isNotBlank() ->
+                    "[Video Pendek] ${lastMsg.content}"
+                !lastMsg.videoPath.isNullOrBlank() -> "[Video Pendek Karakter]"
                 lastMsg.content.isNotBlank() && !lastMsg.imagePath.isNullOrBlank() ->
                     "[Foto] ${lastMsg.content}"
                 !lastMsg.imagePath.isNullOrBlank() -> "[Mengirim Foto / Screenshot]"
@@ -85,6 +93,10 @@ class PersonaRepository(
     fun observeMessages(characterId: String): Flow<List<ChatMessageEntity>> =
         chatMessageDao.getMessagesForCharacter(characterId)
 
+    val allGachaCardsFlow: Flow<List<GachaCardEntity>> = gachaCardDao.getAllCards()
+
+    val allMessagesFlow: Flow<List<ChatMessageEntity>> = chatMessageDao.getAllMessages()
+
     fun observeGachaCards(characterId: String): Flow<List<GachaCardEntity>> =
         gachaCardDao.getCardsForCharacter(characterId)
 
@@ -99,6 +111,9 @@ class PersonaRepository(
 
     suspend fun savePickedAvatar(uri: Uri): String? =
         avatarStorageHelper.saveAvatarFromUri(uri)
+
+    suspend fun savePickedUserAvatar(uri: Uri): String? =
+        avatarStorageHelper.saveUserAvatarFromUri(uri)
 
     suspend fun savePickedWallpaper(uri: Uri): String? =
         avatarStorageHelper.saveWallpaperFromUri(uri)
@@ -117,11 +132,22 @@ class PersonaRepository(
         )
     }
 
+    suspend fun toggleCharacterVisibility(characterId: String, isPublic: Boolean) {
+        characterDao.updateVisibility(
+            id = characterId,
+            isPublic = isPublic,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
     suspend fun generateCharacterPortrait(
         description: String,
         styleLabel: String
     ): Result<String> {
         val settings = settingsDataStore.getSettingsOnce()
+        if (settings.apiKey.isBlank()) {
+            return Result.failure(MissingAiAccessKeyException())
+        }
         val base64Result = geminiApiService.generatePortraitImage(
             apiKey = settings.apiKey,
             description = description,
@@ -145,6 +171,7 @@ class PersonaRepository(
         voicePitch: Float = VoicePreset.MANJA_LEMBUT.defaultPitch,
         voiceSpeed: Float = VoicePreset.MANJA_LEMBUT.defaultSpeed,
         voiceStyleDescription: String = "",
+        isPublic: Boolean? = null,
         gachaPoolCards: List<GachaPoolCardEntity>? = null
     ): String {
         val now = System.currentTimeMillis()
@@ -178,6 +205,7 @@ class PersonaRepository(
             gachaTickets = existing?.gachaTickets ?: 3,
             phoneStateJson = if (promptUnchanged) existing?.phoneStateJson else null,
             phoneSummary = if (promptUnchanged) existing?.phoneSummary else null,
+            isPublic = isPublic ?: existing?.isPublic ?: false,
             createdAt = existing?.createdAt ?: now,
             updatedAt = now
         )
@@ -230,7 +258,10 @@ class PersonaRepository(
         avatarStorageHelper.deleteManagedFile(existing?.wallpaperPath)
         cards.forEach { avatarStorageHelper.deleteManagedFile(it.imagePath) }
         poolCards.forEach { avatarStorageHelper.deleteManagedFile(it.imagePath) }
-        messages.forEach { avatarStorageHelper.deleteManagedFile(it.imagePath) }
+        messages.forEach {
+            avatarStorageHelper.deleteManagedFile(it.imagePath)
+            avatarStorageHelper.deleteManagedFile(it.videoPath)
+        }
         characterDao.deleteCharacterById(characterId)
     }
 
@@ -246,6 +277,9 @@ class PersonaRepository(
         val character = characterDao.getCharacterByIdOnce(characterId)
             ?: return Result.failure(IllegalStateException("Karakter tidak ditemukan."))
         val settings = settingsDataStore.getSettingsOnce()
+        if (settings.apiKey.isBlank()) {
+            return Result.failure(MissingAiAccessKeyException())
+        }
         val now = System.currentTimeMillis()
 
         chatMessageDao.insertMessage(
@@ -258,6 +292,7 @@ class PersonaRepository(
                 isGreeting = false
             )
         )
+        settingsDataStore.recordDailyChatMessage()
 
         val outcome = awardAffinityExp(character, now)
 
@@ -298,9 +333,196 @@ class PersonaRepository(
         )
     }
 
+    suspend fun requestCharacterPap(
+        characterId: String,
+        sceneHint: String = ""
+    ): Result<SendReplyOutcome> {
+        val character = characterDao.getCharacterByIdOnce(characterId)
+            ?: return Result.failure(IllegalStateException("Karakter tidak ditemukan."))
+        val settings = settingsDataStore.getSettingsOnce()
+        if (settings.apiKey.isBlank()) {
+            return Result.failure(MissingAiAccessKeyException())
+        }
+
+        val spendResult = settingsDataStore.spendDiamonds(
+            amount = DiamondEconomy.COST_REQUEST_PAP,
+            actionLabel = "Minta Pap / Selfie"
+        )
+        if (spendResult.isFailure) {
+            return Result.failure(spendResult.exceptionOrNull()!!)
+        }
+
+        val recentMessages = chatMessageDao.getMessagesForCharacterOnce(characterId)
+        val recentContext = recentMessages.takeLast(4).joinToString(" | ") { it.content.take(80) }
+
+        val imageBase64Result = geminiApiService.generateCharacterMediaImage(
+            apiKey = settings.apiKey,
+            characterName = character.name,
+            systemPrompt = character.systemPrompt,
+            isVideoFrame = false,
+            sceneHint = sceneHint,
+            recentChatContext = recentContext
+        )
+
+        val base64 = imageBase64Result.getOrElse { err ->
+            settingsDataStore.addDiamonds(DiamondEconomy.COST_REQUEST_PAP)
+            return Result.failure(err)
+        }
+
+        val savedPath = avatarStorageHelper.saveChatImageBase64(base64)
+        if (savedPath.isNullOrBlank()) {
+            settingsDataStore.addDiamonds(DiamondEconomy.COST_REQUEST_PAP)
+            return Result.failure(IllegalStateException("Gagal menyimpan foto Pap karakter."))
+        }
+
+        val captionPrompt = buildString {
+            append("User baru saja meminta Pap / foto selfie darimu")
+            if (sceneHint.isNotBlank()) append(" dengan permintaan: \"$sceneHint\"")
+            append(". Kamu baru saja mengirimkan foto selfienya. Tulis 1 aksi pendek dalam *tanda bintang* dan 1 kalimat dialog natural seolah baru mengirim Pap itu.")
+        }
+
+        val captionResult = geminiApiService.sendConversation(
+            apiKey = settings.apiKey,
+            model = settings.modelName,
+            systemPrompt = character.systemPrompt,
+            messages = listOf(ChatTurnInput(role = "user", text = captionPrompt)),
+            temperature = settings.temperature,
+            replyStyle = ReplyStyle.SHORT,
+            voicePreset = VoicePreset.fromStored(character.voicePreset),
+            voiceStyleDescription = character.voiceStyleDescription,
+            adultModeEnabled = settings.adultModeEnabled,
+            phoneContextSummary = character.phoneSummary
+        )
+
+        val caption = captionResult.getOrElse {
+            "*Tersenyum tipis ke arah kamera lalu mengirim fotonya.* Nih, pap khusus buat kamu."
+        }
+
+        val now = System.currentTimeMillis()
+        chatMessageDao.insertMessage(
+            ChatMessageEntity(
+                characterId = characterId,
+                role = "model",
+                content = caption,
+                imagePath = savedPath,
+                timestamp = now,
+                isGreeting = false
+            )
+        )
+        val outcome = awardAffinityExp(character, now)
+        characterDao.touchCharacter(characterId, now)
+        return Result.success(outcome)
+    }
+
+    suspend fun requestCharacterShortVideo(
+        characterId: String,
+        sceneHint: String = ""
+    ): Result<SendReplyOutcome> {
+        val character = characterDao.getCharacterByIdOnce(characterId)
+            ?: return Result.failure(IllegalStateException("Karakter tidak ditemukan."))
+        val settings = settingsDataStore.getSettingsOnce()
+        if (settings.apiKey.isBlank()) {
+            return Result.failure(MissingAiAccessKeyException())
+        }
+
+        val spendResult = settingsDataStore.spendDiamonds(
+            amount = DiamondEconomy.COST_CREATE_VIDEO,
+            actionLabel = "Bikin Video Pendek Karakter"
+        )
+        if (spendResult.isFailure) {
+            return Result.failure(spendResult.exceptionOrNull()!!)
+        }
+
+        val recentMessages = chatMessageDao.getMessagesForCharacterOnce(characterId)
+        val recentContext = recentMessages.takeLast(4).joinToString(" | ") { it.content.take(80) }
+
+        val frameBase64Result = geminiApiService.generateCharacterMediaImage(
+            apiKey = settings.apiKey,
+            characterName = character.name,
+            systemPrompt = character.systemPrompt,
+            isVideoFrame = true,
+            sceneHint = sceneHint,
+            recentChatContext = recentContext
+        )
+
+        val base64 = frameBase64Result.getOrElse { err ->
+            settingsDataStore.addDiamonds(DiamondEconomy.COST_CREATE_VIDEO)
+            return Result.failure(err)
+        }
+
+        val savedThumbPath = avatarStorageHelper.saveChatImageBase64(base64)
+        if (savedThumbPath.isNullOrBlank()) {
+            settingsDataStore.addDiamonds(DiamondEconomy.COST_CREATE_VIDEO)
+            return Result.failure(IllegalStateException("Gagal menyimpan frame video pendek."))
+        }
+
+        val videoFile = avatarStorageHelper.createChatVideoFile()
+        val videoRenderResult = VideoClipGenerator.createMp4FromImageFile(
+            sourceImagePath = savedThumbPath,
+            outputVideoFile = videoFile,
+            characterName = character.name
+        )
+
+        val savedVideoPath = videoRenderResult.getOrElse { err ->
+            avatarStorageHelper.deleteManagedFile(savedThumbPath)
+            settingsDataStore.addDiamonds(DiamondEconomy.COST_CREATE_VIDEO)
+            return Result.failure(err)
+        }
+
+        val captionPrompt = buildString {
+            append("User baru saja memintamu merekam video pendek berdurasi singkat")
+            if (sceneHint.isNotBlank()) append(" bertema: \"$sceneHint\"")
+            append(". Kamu baru saja mengirim video itu. Tulis 1 aksi pendek dalam *tanda bintang* dan 1 kalimat dialog manis/natural mengomentari videomu.")
+        }
+
+        val captionResult = geminiApiService.sendConversation(
+            apiKey = settings.apiKey,
+            model = settings.modelName,
+            systemPrompt = character.systemPrompt,
+            messages = listOf(ChatTurnInput(role = "user", text = captionPrompt)),
+            temperature = settings.temperature,
+            replyStyle = ReplyStyle.SHORT,
+            voicePreset = VoicePreset.fromStored(character.voicePreset),
+            voiceStyleDescription = character.voiceStyleDescription,
+            adultModeEnabled = settings.adultModeEnabled,
+            phoneContextSummary = character.phoneSummary
+        )
+
+        val caption = captionResult.getOrElse {
+            "*Melambaikan tangan lembut ke kamera sebelum mematikan rekaman.* Ini video pendek khusus buat kamu."
+        }
+
+        val now = System.currentTimeMillis()
+        chatMessageDao.insertMessage(
+            ChatMessageEntity(
+                characterId = characterId,
+                role = "model",
+                content = caption,
+                imagePath = savedThumbPath,
+                videoPath = savedVideoPath,
+                timestamp = now,
+                isGreeting = false
+            )
+        )
+        val outcome = awardAffinityExp(character, now)
+        characterDao.touchCharacter(characterId, now)
+        return Result.success(outcome)
+    }
+
+    suspend fun spendDiamondsForCharacterPhone(): Result<Unit> {
+        val settings = settingsDataStore.getSettingsOnce()
+        if (settings.apiKey.isBlank()) {
+            return Result.failure(MissingAiAccessKeyException())
+        }
+        return settingsDataStore.spendDiamonds(
+            amount = DiamondEconomy.COST_OPEN_PHONE,
+            actionLabel = "Buka HP Pribadi Karakter"
+        ).map { Unit }
+    }
+
     private suspend fun buildChatTurnInputs(history: List<ChatMessageEntity>): List<ChatTurnInput> {
         val imageIdsToEncode = history
-            .filter { !it.imagePath.isNullOrBlank() }
+            .filter { !it.imagePath.isNullOrBlank() && it.videoPath.isNullOrBlank() }
             .takeLast(3)
             .map { it.id }
             .toSet()
@@ -315,6 +537,7 @@ class PersonaRepository(
             val text = when {
                 msg.content.isNotBlank() -> msg.content
                 encodedBase64 != null -> ""
+                !msg.videoPath.isNullOrBlank() -> "[Mengirim Video Pendek]"
                 !msg.imagePath.isNullOrBlank() -> "[Pengguna mengirim foto/screenshot]"
                 else -> ""
             }
@@ -356,6 +579,9 @@ class PersonaRepository(
         val character = characterDao.getCharacterByIdOnce(characterId)
             ?: return Result.failure(IllegalStateException("Karakter tidak ditemukan."))
         val settings = settingsDataStore.getSettingsOnce()
+        if (settings.apiKey.isBlank()) {
+            return Result.failure(MissingAiAccessKeyException())
+        }
         val rawHistory = chatMessageDao.getMessagesForCharacterOnce(characterId)
         if (rawHistory.isEmpty()) return Result.success(Unit)
         val turnInputs = buildChatTurnInputs(rawHistory)
@@ -456,7 +682,6 @@ class PersonaRepository(
                 }
             },
             onFailure = { err ->
-                // Even if offline or API key missing, keep loyalty & summary synced with current fallback
                 if (character.phoneSummary.isNullOrBlank()) {
                     val fallbackData = CharacterPhoneGenerator.generateDynamicFallback(
                         character = character,
@@ -492,50 +717,49 @@ class PersonaRepository(
             )
         }
 
-        if (character.gachaTickets <= 0) {
-            return Result.failure(
-                IllegalStateException("Tiket Gacha habis. Kirim pesan di chat untuk menaikkan level dan mendapat tiket baru!")
+        val spendResult = settingsDataStore.spendDiamonds(
+            amount = DiamondEconomy.COST_GACHA_PULL,
+            actionLabel = "Tarik Gacha Kartu 1x"
+        )
+        if (spendResult.isFailure) {
+            return Result.failure(spendResult.exceptionOrNull()!!)
+        }
+
+        return try {
+            val roll = Random.nextInt(100)
+            val rolledRarity = when {
+                roll < 8 -> "SSR"
+                roll < 35 -> "SR"
+                else -> "R"
+            }
+
+            val matchingPool = poolCards.filter { it.rarity == rolledRarity }
+            val chosenPoolCard = (matchingPool.ifEmpty { poolCards }).random()
+            val effectiveRarity = chosenPoolCard.rarity.takeIf { it in setOf("R", "SR", "SSR") } ?: rolledRarity
+            val (defaultTitle, _, flavor) = pickCardMetadata(character.name, effectiveRarity)
+            val cardTitle = chosenPoolCard.title.takeIf {
+                it.isNotBlank() && it != "Kartu Eksklusif"
+            } ?: defaultTitle
+
+            val copiedPath = avatarStorageHelper.copyPoolCardToUnlockedCollection(chosenPoolCard.imagePath)
+                ?: chosenPoolCard.imagePath
+
+            val card = GachaCardEntity(
+                id = UUID.randomUUID().toString(),
+                characterId = characterId,
+                title = cardTitle,
+                rarity = effectiveRarity,
+                description = flavor,
+                imagePath = copiedPath,
+                obtainedAt = System.currentTimeMillis()
             )
+            gachaCardDao.insertCard(card)
+            characterDao.touchCharacter(characterId, System.currentTimeMillis())
+            Result.success(card)
+        } catch (t: Throwable) {
+            settingsDataStore.addDiamonds(DiamondEconomy.COST_GACHA_PULL)
+            Result.failure(t)
         }
-
-        val now = System.currentTimeMillis()
-        characterDao.updateAffinityAndTickets(
-            id = character.id,
-            exp = character.exp,
-            level = character.level,
-            gachaTickets = character.gachaTickets - 1,
-            updatedAt = now
-        )
-
-        val roll = Random.nextInt(100)
-        val rolledRarity = when {
-            roll < 8 -> "SSR"
-            roll < 35 -> "SR"
-            else -> "R"
-        }
-
-        val matchingPool = poolCards.filter { it.rarity == rolledRarity }
-        val chosenPoolCard = (matchingPool.ifEmpty { poolCards }).random()
-        val effectiveRarity = chosenPoolCard.rarity.takeIf { it in setOf("R", "SR", "SSR") } ?: rolledRarity
-        val (defaultTitle, _, flavor) = pickCardMetadata(character.name, effectiveRarity)
-        val cardTitle = chosenPoolCard.title.takeIf {
-            it.isNotBlank() && it != "Kartu Eksklusif"
-        } ?: defaultTitle
-
-        val copiedPath = avatarStorageHelper.copyPoolCardToUnlockedCollection(chosenPoolCard.imagePath)
-            ?: chosenPoolCard.imagePath
-
-        val card = GachaCardEntity(
-            id = UUID.randomUUID().toString(),
-            characterId = characterId,
-            title = cardTitle,
-            rarity = effectiveRarity,
-            description = flavor,
-            imagePath = copiedPath,
-            obtainedAt = System.currentTimeMillis()
-        )
-        gachaCardDao.insertCard(card)
-        return Result.success(card)
     }
 
     private fun pickCardMetadata(name: String, rarity: String): Triple<String, String, String> {
@@ -594,6 +818,7 @@ class PersonaRepository(
     suspend fun deleteLastMessage(characterId: String, messageId: Long) {
         val target = chatMessageDao.getMessageByIdOnce(messageId)
         avatarStorageHelper.deleteManagedFile(target?.imagePath)
+        avatarStorageHelper.deleteManagedFile(target?.videoPath)
         chatMessageDao.deleteMessageById(messageId)
         characterDao.touchCharacter(characterId, System.currentTimeMillis())
     }
@@ -601,7 +826,10 @@ class PersonaRepository(
     suspend fun resetConversation(characterId: String) {
         val character = characterDao.getCharacterByIdOnce(characterId) ?: return
         val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
-        messages.forEach { avatarStorageHelper.deleteManagedFile(it.imagePath) }
+        messages.forEach {
+            avatarStorageHelper.deleteManagedFile(it.imagePath)
+            avatarStorageHelper.deleteManagedFile(it.videoPath)
+        }
         chatMessageDao.deleteAllMessagesForCharacter(characterId)
         val now = System.currentTimeMillis()
         if (character.greeting.isNotBlank()) {
@@ -631,20 +859,67 @@ class PersonaRepository(
     suspend fun saveAutoVoiceEnabled(enabled: Boolean) =
         settingsDataStore.saveAutoVoiceEnabled(enabled)
 
+    suspend fun ensureUserAccountId() = settingsDataStore.ensureUserAccountId()
+
+    suspend fun saveUserProfile(name: String, bio: String, avatarPath: String?) {
+        val oldPath = settingsDataStore.getSettingsOnce().userAvatarPath
+        if (!oldPath.isNullOrBlank() && oldPath != avatarPath) {
+            avatarStorageHelper.deleteManagedFile(oldPath)
+        }
+        settingsDataStore.saveUserProfile(name, bio, avatarPath)
+    }
+
     suspend fun setAgeVerified18Plus(verified: Boolean) =
         settingsDataStore.setAgeVerified18Plus(verified)
 
     suspend fun setAdultModeEnabled(enabled: Boolean) =
         settingsDataStore.setAdultModeEnabled(enabled)
 
+    suspend fun unlockAdultModePermanentWithDiamonds(): Result<Unit> =
+        settingsDataStore.unlockAdultModePermanentWithDiamonds()
+
     suspend fun activateOwnerVipPermanent() =
         settingsDataStore.activateOwnerVipPermanent()
+
+    suspend fun claimDailyLoginMission(): Result<Int> =
+        settingsDataStore.claimDailyLoginMission()
+
+    suspend fun claimDailyChatMission(): Result<Int> =
+        settingsDataStore.claimDailyChatMission()
+
+    suspend fun claimDailyExportMission(): Result<Int> =
+        settingsDataStore.claimDailyExportMission()
+
+    suspend fun redeemDiamondCode(code: String): Result<Int> =
+        settingsDataStore.redeemDiamondCode(code)
 
     suspend fun testApiKey(apiKey: String, modelName: String): Result<String> {
         return geminiApiService.verifyApiKey(
             apiKey = apiKey,
             model = modelName
         )
+    }
+
+    suspend fun verifyAdultIdPhotoWithVision(uri: Uri): Result<Boolean> {
+        val settings = settingsDataStore.getSettingsOnce()
+        if (settings.apiKey.isBlank()) {
+            return Result.failure(MissingAiAccessKeyException())
+        }
+        val savedPath = avatarStorageHelper.saveChatImageFromUri(uri)
+            ?: return Result.failure(IllegalStateException("Gagal membaca foto ID dari galeri."))
+        return try {
+            val base64 = avatarStorageHelper.encodeAvatarToBase64(savedPath)
+                ?: return Result.failure(IllegalStateException("Gagal memproses foto ID."))
+            val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+            geminiApiService.verifyAdultIdBirthDateWithVision(
+                apiKey = settings.apiKey,
+                model = settings.modelName,
+                imageBase64 = base64,
+                currentYear = currentYear
+            )
+        } finally {
+            avatarStorageHelper.deleteManagedFile(savedPath)
+        }
     }
 
     suspend fun exportCharacterToJson(characterId: String): Result<String> = withContext(Dispatchers.IO) {
@@ -662,6 +937,7 @@ class PersonaRepository(
                 context.contentResolver.openOutputStream(targetUri)?.use { out ->
                     out.write(jsonString.toByteArray(Charsets.UTF_8))
                 } ?: throw IllegalStateException("Tidak dapat menulis file ke tujuan yang dipilih.")
+                settingsDataStore.recordCharacterExport()
             }
         }
 
@@ -679,8 +955,9 @@ class PersonaRepository(
                     .replace(Regex("[^a-z0-9]+"), "_")
                     .trim('_')
                     .ifBlank { "character" }
-                val file = File(exportDir, "${safeName}_persona.json")
+                val file = File(exportDir, "${safeName}.velvet")
                 file.writeText(jsonString, Charsets.UTF_8)
+                settingsDataStore.recordCharacterExport()
                 val uri = FileProvider.getUriForFile(
                     context,
                     "${context.packageName}.fileprovider",
@@ -694,7 +971,7 @@ class PersonaRepository(
         runCatching {
             val jsonText = context.contentResolver.openInputStream(uri)?.use {
                 it.bufferedReader(Charsets.UTF_8).readText()
-            } ?: throw IllegalStateException("Gagal membaca file JSON.")
+            } ?: throw IllegalStateException("Gagal membaca file karakter (.velvet / .json).")
 
             val payload = CharacterJsonCodec.fromJsonString(jsonText).getOrThrow()
             val savedAvatarPath = payload.avatarBase64?.let {

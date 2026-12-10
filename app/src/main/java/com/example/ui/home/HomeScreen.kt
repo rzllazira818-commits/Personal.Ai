@@ -95,7 +95,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.CharacterEntity
 import com.example.data.repository.CharacterSummary
+import com.example.ui.components.AdultVerificationDialog
 import com.example.ui.components.CharacterAvatar
+import com.example.ui.components.DiamondBalancePill
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -107,6 +109,7 @@ fun HomeScreen(
     onEditCharacter: (String) -> Unit,
     onOpenChat: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenDiamondShop: () -> Unit,
     onShareJsonUri: (android.net.Uri, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -115,6 +118,7 @@ fun HomeScreen(
     var pendingExportCharacter by remember { mutableStateOf<CharacterEntity?>(null) }
     var pendingDeleteCharacter by remember { mutableStateOf<CharacterEntity?>(null) }
     var ageGateDismissedThisSession by remember { mutableStateOf(false) }
+    var showAdultVerifyDialog by remember { mutableStateOf(false) }
     var showVipDialog by remember { mutableStateOf(false) }
     var showOwnerPinDialog by remember { mutableStateOf(false) }
     var ownerPinInput by remember { mutableStateOf("") }
@@ -149,6 +153,7 @@ fun HomeScreen(
                 is HomeEvent.OwnerVipActivated -> {
                     showOwnerPinDialog = false
                     showVipDialog = false
+                    showAdultVerifyDialog = false
                     ownerPinInput = ""
                     ownerPinError = null
                 }
@@ -253,35 +258,55 @@ fun HomeScreen(
                                 onClick = { showVipDialog = true }
                             )
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        ApiKeyStatusPill(
-                            isConfigured = uiState.isApiKeyConfigured,
-                            modelName = uiState.modelName,
-                            onClick = onOpenSettings
+                        Text(
+                            text = "Teman ngobrol, curhat & roleplay anti-kesepian",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DiamondBalancePill(
+                                balance = uiState.diamondBalance,
+                                claimableCount = uiState.claimableDailyCount,
+                                onClick = onOpenDiamondShop,
+                                testTagName = "home_diamond_pill"
+                            )
+                            ApiKeyStatusPill(
+                                isConfigured = uiState.isApiKeyConfigured,
+                                modelName = uiState.modelName,
+                                onClick = onOpenSettings
+                            )
+                        }
                     }
+
+                    Spacer(modifier = Modifier.width(8.dp))
 
                     FilledTonalButton(
                         onClick = {
                             importLauncher.launch(
-                                arrayOf("application/json", "text/plain", "*/*")
+                                arrayOf("application/json", "application/octet-stream", "text/plain", "*/*")
                             )
                         },
                         colors = ButtonDefaults.filledTonalButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             contentColor = MaterialTheme.colorScheme.primary
                         ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("import_json_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.FileDownload,
-                            contentDescription = "Impor file JSON",
+                            contentDescription = "Impor karakter (.velvet)",
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text("Impor", style = MaterialTheme.typography.labelLarge)
                     }
                 }
@@ -395,7 +420,7 @@ fun HomeScreen(
                                             .replace(Regex("[^a-z0-9]+"), "_")
                                             .trim('_')
                                             .ifBlank { "karakter" }
-                                        exportLauncher.launch("${safeName}_persona.json")
+                                        exportLauncher.launch("${safeName}.velvet")
                                     },
                                     onShareFile = {
                                         viewModel.shareCharacterJson(summary.character.id)
@@ -452,8 +477,8 @@ fun HomeScreen(
         )
     }
 
-    // First-Launch 18+ Age Verification Gate
-    if (!uiState.isLoading && !uiState.ageVerified18Plus && !ageGateDismissedThisSession) {
+    // First-Launch Welcome & Optional 18+ Verification Notice
+    if (!uiState.isLoading && !uiState.ageVerified18Plus && !ageGateDismissedThisSession && !showAdultVerifyDialog) {
         AlertDialog(
             onDismissRequest = { ageGateDismissedThisSession = true },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -461,13 +486,13 @@ fun HomeScreen(
                 Icon(
                     imageVector = Icons.Rounded.VerifiedUser,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.secondary,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(32.dp)
                 )
             },
             title = {
                 Text(
-                    text = "Verifikasi Usia 18+",
+                    text = "Selamat Datang di VelvetChat",
                     style = MaterialTheme.typography.titleLarge,
                     textAlign = TextAlign.Center
                 )
@@ -475,12 +500,12 @@ fun HomeScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "VelvetChat menghadirkan simulasi percakapan AI dan roleplay interaktif yang dapat memuat tema romansa dewasa (18+).",
+                        text = "VelvetChat adalah teman ngobrol, tempat curhat, dan partner roleplay harian untuk menemanimu saat kesepian—mulai dari obrolan santai hingga cerita drama dan aksi fiksi.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Konfirmasi apakah Anda sudah berusia 18 tahun ke atas untuk membuka akses penuh.",
+                        text = "Mode Dewasa (18+) bersifat opsional dan tetap terkunci verifikasi usia. Anda bisa langsung mulai menggunakan Mode Aman.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -488,22 +513,47 @@ fun HomeScreen(
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        viewModel.confirmAge18Plus()
-                        ageGateDismissedThisSession = true
-                    },
-                    modifier = Modifier.testTag("confirm_age_18_button")
+                    onClick = { ageGateDismissedThisSession = true },
+                    modifier = Modifier.testTag("dismiss_age_18_button")
                 ) {
-                    Text("Saya 18+ & Setuju")
+                    Text("Mulai Mode Aman")
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { ageGateDismissedThisSession = true },
-                    modifier = Modifier.testTag("dismiss_age_18_button")
+                    onClick = {
+                        ageGateDismissedThisSession = true
+                        viewModel.clearAdultVerifyError()
+                        showAdultVerifyDialog = true
+                    },
+                    modifier = Modifier.testTag("confirm_age_18_button")
                 ) {
-                    Text("Mode Aman")
+                    Text("Verifikasi 18+")
                 }
+            }
+        )
+    }
+
+    if (showAdultVerifyDialog) {
+        AdultVerificationDialog(
+            isAgeVerified18Plus = uiState.ageVerified18Plus,
+            hasPermanentAdultAccess = uiState.isVipUnlocked || uiState.adultModePurchased,
+            diamondBalance = uiState.diamondBalance,
+            isApiKeyConfigured = uiState.isApiKeyConfigured,
+            isCheckingIdPhoto = uiState.isCheckingIdPhoto,
+            externalError = uiState.adultVerifyError,
+            onVerifyAgeSuccess = { viewModel.confirmAge18Plus() },
+            onCheckIdPhotoWithAi = { uri -> viewModel.verifyIdPhotoWithAi(uri) },
+            onPurchaseAdultModeWithDiamonds = {
+                viewModel.purchaseAndEnableAdultMode {
+                    showAdultVerifyDialog = false
+                }
+            },
+            onVerifyOwnerPin = { pin -> viewModel.verifyOwnerPin(pin) },
+            onOpenDiamondShop = onOpenDiamondShop,
+            onDismiss = {
+                viewModel.clearAdultVerifyError()
+                showAdultVerifyDialog = false
             }
         )
     }
@@ -689,9 +739,9 @@ private fun ApiKeyStatusPill(
         MaterialTheme.colorScheme.error
     }
     val label = if (isConfigured) {
-        "BYOK • $modelName aktif"
+        "AI Pribadi Aktif"
     } else {
-        "API Key belum diatur • Ketuk untuk atur"
+        "Atur Kode AI"
     }
 
     Surface(
@@ -889,7 +939,7 @@ private fun CharacterCard(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Ekspor ke File JSON") },
+                        text = { Text("Ekspor ke File (.velvet)") },
                         leadingIcon = { Icon(Icons.Rounded.FileUpload, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
@@ -897,7 +947,7 @@ private fun CharacterCard(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Bagikan JSON") },
+                        text = { Text("Bagikan Karakter (.velvet)") },
                         leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
@@ -965,7 +1015,7 @@ private fun EmptyCharactersStudio(
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(
-            text = "Mulai Bangun Karakter AI",
+            text = "Teman Ngobrol & Curhat di Saat Sepi",
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center
@@ -974,7 +1024,7 @@ private fun EmptyCharactersStudio(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Buat persona AI kustom lengkap dengan foto profil, sapaan pertama, dan kepribadian unik. Semua tersimpan aman secara offline di perangkat Anda.",
+            text = "Bangun teman AI yang hangat dan responsif untuk menemanimu lewat obrolan harian, curhat, cerita drama, hingga petualangan aksi fiksi. Semua tersimpan aman secara offline di perangkat.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -1010,7 +1060,7 @@ private fun EmptyCharactersStudio(
             ) {
                 Icon(Icons.Rounded.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Impor JSON")
+                Text("Impor (.velvet)")
             }
         }
     }
