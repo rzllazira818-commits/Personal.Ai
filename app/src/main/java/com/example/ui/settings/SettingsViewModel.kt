@@ -24,6 +24,7 @@ data class SettingsUiState(
     val ageVerified18Plus: Boolean = false,
     val adultModeEnabled: Boolean = false,
     val adultModePurchased: Boolean = false,
+    val adultModeExpiresAtMillis: Long = 0L,
     val isVipUnlocked: Boolean = false,
     val isOwnerBypass: Boolean = false,
     val diamondBalance: Int = 0,
@@ -43,6 +44,7 @@ class SettingsViewModel(
 
     init {
         viewModelScope.launch {
+            repository.expireAdultModeIfNeeded()
             val initial = repository.settingsFlow.first()
             _uiState.update {
                 it.copy(
@@ -55,6 +57,7 @@ class SettingsViewModel(
                     ageVerified18Plus = initial.ageVerified18Plus,
                     adultModeEnabled = initial.adultModeEnabled,
                     adultModePurchased = initial.adultModePurchased,
+                    adultModeExpiresAtMillis = initial.adultModeExpiresAtMillis,
                     isVipUnlocked = initial.isVipUnlocked,
                     isOwnerBypass = initial.isOwnerBypass,
                     diamondBalance = initial.diamondBalance
@@ -71,6 +74,7 @@ class SettingsViewModel(
                         ageVerified18Plus = latest.ageVerified18Plus,
                         adultModeEnabled = latest.adultModeEnabled,
                         adultModePurchased = latest.adultModePurchased,
+                        adultModeExpiresAtMillis = latest.adultModeExpiresAtMillis,
                         isVipUnlocked = latest.isVipUnlocked,
                         isOwnerBypass = latest.isOwnerBypass,
                         diamondBalance = latest.diamondBalance
@@ -214,8 +218,14 @@ class SettingsViewModel(
     fun purchaseAndEnableAdultMode(onSuccess: () -> Unit) {
         viewModelScope.launch {
             _uiState.update { it.copy(adultUnlockError = null) }
-            repository.unlockAdultModePermanentWithDiamonds().fold(
+            repository.unlockAdultMode30DaysWithDiamonds().fold(
                 onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            statusMessage = "Mode Dewasa (18+) aktif selama 30 hari (1 bulan).",
+                            isStatusSuccess = true
+                        )
+                    }
                     onSuccess()
                 },
                 onFailure = { err ->
@@ -237,7 +247,7 @@ class SettingsViewModel(
                 _uiState.update {
                     it.copy(
                         adultUnlockError = null,
-                        statusMessage = "Akses Owner dibuka! VIP Permanen & Mode 18+ tanpa batas aktif gratis.",
+                        statusMessage = "Status Owner/Developer aktif permanen! Mode 18+ terbuka & saldo Diamond diatur ke 999.999.",
                         isStatusSuccess = true
                     )
                 }

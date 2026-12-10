@@ -256,7 +256,7 @@ fun DailyMissionsModalDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Kumpulkan hingga 4 Diamond gratis setiap hari. Saldo kamu saat ini: ${uiState.diamondBalance} 💎.",
+                    text = "Kumpulkan hingga 4 Diamond gratis setiap hari. Saldo kamu saat ini: ${DiamondEconomy.formatDiamonds(uiState.diamondBalance)} 💎.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

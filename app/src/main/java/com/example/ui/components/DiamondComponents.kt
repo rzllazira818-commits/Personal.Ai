@@ -75,9 +75,10 @@ fun DiamondBalancePill(
             )
             Spacer(modifier = Modifier.width(5.dp))
             Text(
-                text = "$balance",
+                text = DiamondEconomy.formatDiamonds(balance),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = Color(0xFFE0F2FE)
+                color = Color(0xFFE0F2FE),
+                maxLines = 1
             )
             if (claimableCount > 0) {
                 Spacer(modifier = Modifier.width(5.dp))

@@ -872,11 +872,14 @@ class PersonaRepository(
     suspend fun setAgeVerified18Plus(verified: Boolean) =
         settingsDataStore.setAgeVerified18Plus(verified)
 
+    suspend fun expireAdultModeIfNeeded() =
+        settingsDataStore.expireAdultModeIfNeeded()
+
     suspend fun setAdultModeEnabled(enabled: Boolean) =
         settingsDataStore.setAdultModeEnabled(enabled)
 
-    suspend fun unlockAdultModePermanentWithDiamonds(): Result<Unit> =
-        settingsDataStore.unlockAdultModePermanentWithDiamonds()
+    suspend fun unlockAdultMode30DaysWithDiamonds(): Result<Long> =
+        settingsDataStore.unlockAdultMode30DaysWithDiamonds()
 
     suspend fun activateOwnerVipPermanent() =
         settingsDataStore.activateOwnerVipPermanent()

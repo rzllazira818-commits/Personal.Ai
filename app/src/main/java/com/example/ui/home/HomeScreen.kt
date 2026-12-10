@@ -537,7 +537,9 @@ fun HomeScreen(
     if (showAdultVerifyDialog) {
         AdultVerificationDialog(
             isAgeVerified18Plus = uiState.ageVerified18Plus,
-            hasPermanentAdultAccess = uiState.isVipUnlocked || uiState.adultModePurchased,
+            hasPermanentAdultAccess = uiState.isVipUnlocked || uiState.isOwnerBypass || uiState.adultModePurchased,
+            isOwnerOrVip = uiState.isVipUnlocked || uiState.isOwnerBypass,
+            adultModeExpiresAtMillis = uiState.adultModeExpiresAtMillis,
             diamondBalance = uiState.diamondBalance,
             isApiKeyConfigured = uiState.isApiKeyConfigured,
             isCheckingIdPhoto = uiState.isCheckingIdPhoto,
@@ -574,7 +576,7 @@ fun HomeScreen(
             title = {
                 Text(
                     text = if (uiState.isVipUnlocked) {
-                        if (uiState.isOwnerBypass) "VIP Permanen (Owner)" else "Status VIP Aktif"
+                        if (uiState.isOwnerBypass) "Status Owner / Developer Permanen" else "Status VIP Aktif"
                     } else {
                         "Keanggotaan VelvetChat VIP"
                     },
@@ -592,7 +594,11 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Aktif Permanen • Mode 18+ Tanpa Batas & Semua Fitur Terbuka Gratis",
+                                text = if (uiState.isOwnerBypass) {
+                                    "Owner / Developer Permanen • Mode Dewasa (18+) Terbuka Tanpa Verifikasi & Diamond Pengujian 999.999 💎"
+                                } else {
+                                    "Aktif Permanen • Mode 18+ Tanpa Batas & Semua Fitur Terbuka Gratis"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color(0xFFFDE68A),
                                 modifier = Modifier.padding(12.dp)
@@ -634,12 +640,12 @@ fun HomeScreen(
                 )
             },
             title = {
-                Text("Jalur Pintas Owner", style = MaterialTheme.typography.titleLarge)
+                Text("Jalur Pintas Owner / Developer", style = MaterialTheme.typography.titleLarge)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Masukkan PIN rahasia pembuat aplikasi untuk membuka VIP Permanen & Mode 18+ tanpa batas secara gratis.",
+                        text = "Masukkan PIN rahasia untuk mengaktifkan status Owner/Developer permanen, membuka Mode Dewasa (18+) tanpa verifikasi tambahan, dan mengatur saldo Diamond ke 999.999.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -673,7 +679,7 @@ fun HomeScreen(
                     },
                     modifier = Modifier.testTag("owner_pin_confirm_button")
                 ) {
-                    Text("Buka VIP")
+                    Text("Aktifkan Owner")
                 }
             },
             dismissButton = {
@@ -695,7 +701,7 @@ private fun VipStatusBadgePill(
     val borderColor = if (isVipUnlocked) Color(0xAAFBbf24) else MaterialTheme.colorScheme.outline
     val contentColor = if (isVipUnlocked) Color(0xFFFDE68A) else MaterialTheme.colorScheme.onSurfaceVariant
     val label = when {
-        isVipUnlocked && isOwnerBypass -> "VIP OWNER"
+        isVipUnlocked && isOwnerBypass -> "OWNER / DEV"
         isVipUnlocked -> "VIP"
         else -> "FREE"
     }

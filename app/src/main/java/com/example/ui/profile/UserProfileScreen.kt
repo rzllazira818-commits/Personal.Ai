@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.preferences.DiamondEconomy
 import com.example.data.repository.CharacterSummary
 import com.example.ui.components.AdultVerificationDialog
 import com.example.ui.components.AiAccessGuideDialog
@@ -421,6 +422,8 @@ fun UserProfileScreen(
         AdultVerificationDialog(
             isAgeVerified18Plus = uiState.ageVerified18Plus,
             hasPermanentAdultAccess = uiState.hasPermanentAdultAccess,
+            isOwnerOrVip = uiState.isOwnerOrVip,
+            adultModeExpiresAtMillis = uiState.adultModeExpiresAtMillis,
             diamondBalance = uiState.diamondBalance,
             isApiKeyConfigured = uiState.isApiKeyConfigured,
             isCheckingIdPhoto = uiState.isCheckingIdPhoto,
@@ -469,12 +472,12 @@ fun UserProfileScreen(
                 )
             },
             title = {
-                Text("Jalur Pintas Owner", style = MaterialTheme.typography.titleLarge)
+                Text("Jalur Pintas Owner / Developer", style = MaterialTheme.typography.titleLarge)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Masukkan PIN Owner untuk membuka VIP Permanen & Mode 18+ gratis atau mengedit profil akun.",
+                        text = "Masukkan PIN rahasia untuk mengaktifkan status Owner/Developer permanen, membuka Mode Dewasa (18+) tanpa verifikasi tambahan, dan mengatur saldo Diamond ke 999.999.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -509,7 +512,7 @@ fun UserProfileScreen(
                     },
                     modifier = Modifier.testTag("profile_owner_pin_confirm")
                 ) {
-                    Text("Aktifkan VIP")
+                    Text("Aktifkan Owner")
                 }
             },
             dismissButton = {
@@ -545,7 +548,7 @@ private fun UserProfileHeaderCard(
     val statusFg: Color
     when {
         uiState.isOwnerBypass -> {
-            statusLabel = "VIP OWNER"
+            statusLabel = "OWNER / DEV"
             statusBg = Color(0x33FBBF24)
             statusFg = Color(0xFFFDE68A)
         }
@@ -787,7 +790,7 @@ private fun DiamondBalanceActionCard(
                             color = Color(0xFFBAE6FD)
                         )
                         Text(
-                            text = "$balance",
+                            text = DiamondEconomy.formatDiamonds(balance),
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                             color = Color.White
                         )

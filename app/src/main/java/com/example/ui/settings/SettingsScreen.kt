@@ -699,9 +699,9 @@ fun SettingsScreen(
                             ) {
                                 Text(
                                     text = when {
-                                        uiState.isVipUnlocked && uiState.isOwnerBypass -> "VIP OWNER"
+                                        uiState.isVipUnlocked && uiState.isOwnerBypass -> "OWNER / DEV"
                                         uiState.isVipUnlocked -> "VIP PERMANEN"
-                                        uiState.adultModePurchased -> "18+ TERBUKA"
+                                        uiState.adultModePurchased -> "18+ (30 HARI)"
                                         else -> "STANDAR"
                                     },
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -723,10 +723,11 @@ fun SettingsScreen(
                                 )
                                 Text(
                                     text = when {
+                                        uiState.isOwnerBypass -> "Terbuka permanen tanpa batas waktu (Owner / Developer)."
                                         uiState.isVipUnlocked -> "Terbuka permanen tanpa batas (VIP)."
-                                        !uiState.ageVerified18Plus -> "Terkunci Verifikasi 18+ (Tanggal Lahir, Foto ID, atau Kode Akses). Opsional — romansa dewasa terkendali."
-                                        uiState.adultModePurchased -> "Terverifikasi & terbuka permanen! Ketuk untuk menyalakan/mematikan."
-                                        else -> "Usia 18+ terverifikasi • Buka Permanen seharga ${DiamondEconomy.COST_ADULT_MODE_PERMANENT} Diamond."
+                                        !uiState.ageVerified18Plus -> "Terkunci Verifikasi 18+ (Tanggal Lahir, Foto ID, atau Kode Akses). Opsional — berlaku 30 hari dengan ${DiamondEconomy.COST_ADULT_MODE_30_DAYS} Diamond."
+                                        uiState.adultModePurchased -> "Aktif selama 30 hari (berakhir ${DiamondEconomy.formatExpiryDate(uiState.adultModeExpiresAtMillis)}). Ketuk untuk menyalakan/mematikan."
+                                        else -> "Usia 18+ terverifikasi • Buka selama 30 hari (1 bulan) seharga ${DiamondEconomy.COST_ADULT_MODE_30_DAYS} Diamond."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -737,7 +738,10 @@ fun SettingsScreen(
                                 checked = uiState.adultModeEnabled,
                                 onCheckedChange = { wantEnable ->
                                     if (wantEnable) {
-                                        if (uiState.ageVerified18Plus && (uiState.isVipUnlocked || uiState.adultModePurchased)) {
+                                        val hasActivePass = uiState.isOwnerBypass ||
+                                            uiState.isVipUnlocked ||
+                                            (uiState.adultModePurchased && uiState.adultModeExpiresAtMillis > System.currentTimeMillis())
+                                        if (uiState.ageVerified18Plus && hasActivePass) {
                                             viewModel.onAdultModeToggled(true)
                                         } else {
                                             viewModel.clearAdultUnlockError()
@@ -842,7 +846,9 @@ fun SettingsScreen(
     if (showAdultConfirmDialog) {
         AdultVerificationDialog(
             isAgeVerified18Plus = uiState.ageVerified18Plus,
-            hasPermanentAdultAccess = uiState.isVipUnlocked || uiState.adultModePurchased,
+            hasPermanentAdultAccess = uiState.isVipUnlocked || uiState.isOwnerBypass || uiState.adultModePurchased,
+            isOwnerOrVip = uiState.isVipUnlocked || uiState.isOwnerBypass,
+            adultModeExpiresAtMillis = uiState.adultModeExpiresAtMillis,
             diamondBalance = uiState.diamondBalance,
             isApiKeyConfigured = hasSavedKey,
             isCheckingIdPhoto = uiState.isCheckingIdPhoto,
@@ -891,12 +897,12 @@ fun SettingsScreen(
                 )
             },
             title = {
-                Text("Jalur Pintas Owner", style = MaterialTheme.typography.titleLarge)
+                Text("Jalur Pintas Owner / Developer", style = MaterialTheme.typography.titleLarge)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Masukkan PIN rahasia pembuat aplikasi untuk membuka VIP Permanen & Mode 18+ tanpa batas secara gratis.",
+                        text = "Masukkan PIN rahasia untuk mengaktifkan status Owner/Developer permanen, membuka Mode Dewasa (18+) tanpa verifikasi tambahan, dan mengatur saldo Diamond ke 999.999.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -931,7 +937,7 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.testTag("settings_owner_pin_confirm")
                 ) {
-                    Text("Buka VIP")
+                    Text("Aktifkan Owner")
                 }
             },
             dismissButton = {

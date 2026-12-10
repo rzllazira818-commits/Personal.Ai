@@ -74,6 +74,8 @@ private enum class AdultVerifyMethod(val label: String) {
 fun AdultVerificationDialog(
     isAgeVerified18Plus: Boolean,
     hasPermanentAdultAccess: Boolean,
+    isOwnerOrVip: Boolean = false,
+    adultModeExpiresAtMillis: Long = 0L,
     diamondBalance: Int,
     isApiKeyConfigured: Boolean,
     isCheckingIdPhoto: Boolean,
@@ -189,7 +191,7 @@ fun AdultVerificationDialog(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Jalur Pintas Owner",
+                                    text = "Jalur Pintas Owner / Developer",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = Color(0xFFFDE68A)
                                 )
@@ -222,7 +224,7 @@ fun AdultVerificationDialog(
                                     .fillMaxWidth()
                                     .testTag("adult_dialog_owner_pin_submit")
                             ) {
-                                Text("Aktifkan VIP & 18+ Gratis")
+                                Text("Aktifkan Owner & 999.999 💎")
                             }
                         }
                     }
@@ -475,13 +477,19 @@ fun AdultVerificationDialog(
 
                     if (!hasPermanentAdultAccess) {
                         Text(
-                            text = "Membuka kunci Mode Dewasa (18+) Permanen membutuhkan ${DiamondEconomy.COST_ADULT_MODE_PERMANENT} Diamond (saldo kamu: $diamondBalance Diamond).",
+                            text = "Membuka kunci Mode Dewasa (18+) berlaku selama 30 hari (1 bulan) dengan biaya ${DiamondEconomy.COST_ADULT_MODE_30_DAYS} Diamond (saldo kamu: ${DiamondEconomy.formatDiamonds(diamondBalance)} Diamond). Setelah 30 hari, mode otomatis terkunci kembali.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    } else if (isOwnerOrVip) {
+                        Text(
+                            text = "Mode Dewasa (18+) sudah terbuka permanen di akun Owner/VIP kamu. Aktifkan sekarang?",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     } else {
                         Text(
-                            text = "Mode Dewasa (18+) sudah terbuka permanen di akunmu. Aktifkan sekarang?",
+                            text = "Mode Dewasa (18+) aktif hingga ${DiamondEconomy.formatExpiryDate(adultModeExpiresAtMillis)} (masa berlaku 30 hari). Aktifkan sekarang?",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -563,7 +571,7 @@ fun AdultVerificationDialog(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Verifikasi 18+")
                 }
-            } else if (!hasPermanentAdultAccess && diamondBalance < DiamondEconomy.COST_ADULT_MODE_PERMANENT) {
+            } else if (!hasPermanentAdultAccess && diamondBalance < DiamondEconomy.COST_ADULT_MODE_30_DAYS) {
                 Button(
                     onClick = {
                         onDismiss()
@@ -584,7 +592,7 @@ fun AdultVerificationDialog(
                         if (hasPermanentAdultAccess) {
                             "Aktifkan Mode 18+"
                         } else {
-                            "Buka (${DiamondEconomy.COST_ADULT_MODE_PERMANENT} 💎)"
+                            "Buka 30 Hari (${DiamondEconomy.COST_ADULT_MODE_30_DAYS} 💎)"
                         }
                     )
                 }

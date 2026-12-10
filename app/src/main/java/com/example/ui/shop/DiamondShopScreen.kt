@@ -169,7 +169,7 @@ fun DiamondShopScreen(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = "${uiState.diamondBalance}",
+                                            text = DiamondEconomy.formatDiamonds(uiState.diamondBalance),
                                             style = MaterialTheme.typography.headlineLarge.copy(
                                                 fontWeight = FontWeight.ExtraBold
                                             ),
@@ -194,7 +194,7 @@ fun DiamondShopScreen(
                             }
 
                             Text(
-                                text = "Tarif Fitur: Gacha 1x (30💎) • Pap Selfie (50💎) • HP Karakter (80💎) • Video Pendek (100💎) • Mode Dewasa 18+ (120💎)",
+                                text = "Tarif Fitur: Gacha 1x (30💎) • Pap Selfie (50💎) • HP Karakter (80💎) • Video Pendek (100💎) • Mode Dewasa 18+ / 30 Hari (120💎)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFCBD5E1)
                             )

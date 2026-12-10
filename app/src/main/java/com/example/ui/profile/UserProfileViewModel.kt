@@ -47,6 +47,7 @@ data class UserProfileUiState(
     val ageVerified18Plus: Boolean = false,
     val adultModeEnabled: Boolean = false,
     val adultModePurchased: Boolean = false,
+    val adultModeExpiresAtMillis: Long = 0L,
     val isVipUnlocked: Boolean = false,
     val isOwnerBypass: Boolean = false,
     val isCheckingIdPhoto: Boolean = false,
@@ -55,8 +56,11 @@ data class UserProfileUiState(
     val myCardsAndPaps: List<MyCollectionMediaItem> = emptyList(),
     val isSavingProfile: Boolean = false
 ) {
+    val isOwnerOrVip: Boolean
+        get() = isOwnerBypass || isVipUnlocked
+
     val hasPermanentAdultAccess: Boolean
-        get() = adultModePurchased || isVipUnlocked
+        get() = isOwnerBypass || isVipUnlocked || (adultModePurchased && adultModeExpiresAtMillis > System.currentTimeMillis())
 }
 
 class UserProfileViewModel(
@@ -73,6 +77,7 @@ class UserProfileViewModel(
     init {
         viewModelScope.launch {
             repository.ensureUserAccountId()
+            repository.expireAdultModeIfNeeded()
         }
     }
 
@@ -151,6 +156,7 @@ class UserProfileViewModel(
             ageVerified18Plus = settings.ageVerified18Plus,
             adultModeEnabled = settings.adultModeEnabled,
             adultModePurchased = settings.adultModePurchased,
+            adultModeExpiresAtMillis = settings.adultModeExpiresAtMillis,
             isVipUnlocked = settings.isVipUnlocked,
             isOwnerBypass = settings.isOwnerBypass,
             isCheckingIdPhoto = controls.first,
@@ -276,10 +282,10 @@ class UserProfileViewModel(
     fun purchaseAndEnableAdultMode(onSuccess: () -> Unit) {
         viewModelScope.launch {
             adultVerifyErrorFlow.value = null
-            repository.unlockAdultModePermanentWithDiamonds().fold(
+            repository.unlockAdultMode30DaysWithDiamonds().fold(
                 onSuccess = {
                     onSuccess()
-                    _snackbarEvents.emit("Mode Dewasa (18+) aktif permanen!")
+                    _snackbarEvents.emit("Mode Dewasa (18+) aktif selama 30 hari (1 bulan)!")
                 },
                 onFailure = { err ->
                     adultVerifyErrorFlow.value = err.message ?: "Saldo Diamond tidak cukup."
@@ -297,7 +303,7 @@ class UserProfileViewModel(
             viewModelScope.launch {
                 adultVerifyErrorFlow.value = null
                 repository.activateOwnerVipPermanent()
-                _snackbarEvents.emit("Akses Owner dibuka! VIP Permanen & Mode 18+ aktif gratis.")
+                _snackbarEvents.emit("Status Owner/Developer aktif permanen! Mode 18+ terbuka & saldo Diamond diatur ke 999.999.")
             }
             true
         } else {

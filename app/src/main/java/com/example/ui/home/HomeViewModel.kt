@@ -24,6 +24,7 @@ data class HomeUiState(
     val ageVerified18Plus: Boolean = false,
     val adultModeEnabled: Boolean = false,
     val adultModePurchased: Boolean = false,
+    val adultModeExpiresAtMillis: Long = 0L,
     val isVipUnlocked: Boolean = false,
     val isOwnerBypass: Boolean = false,
     val diamondBalance: Int = 0,
@@ -50,6 +51,12 @@ class HomeViewModel(
     private val _events = MutableSharedFlow<HomeEvent>()
     val events = _events.asSharedFlow()
 
+    init {
+        viewModelScope.launch {
+            repository.expireAdultModeIfNeeded()
+        }
+    }
+
     val uiState: StateFlow<HomeUiState> = combine(
         repository.characterSummariesFlow,
         searchQueryFlow,
@@ -74,6 +81,7 @@ class HomeViewModel(
             ageVerified18Plus = settings.ageVerified18Plus,
             adultModeEnabled = settings.adultModeEnabled,
             adultModePurchased = settings.adultModePurchased,
+            adultModeExpiresAtMillis = settings.adultModeExpiresAtMillis,
             isVipUnlocked = settings.isVipUnlocked,
             isOwnerBypass = settings.isOwnerBypass,
             diamondBalance = settings.diamondBalance,
@@ -122,9 +130,9 @@ class HomeViewModel(
     fun purchaseAndEnableAdultMode(onSuccess: () -> Unit) {
         viewModelScope.launch {
             adultVerifyErrorFlow.value = null
-            repository.unlockAdultModePermanentWithDiamonds().fold(
+            repository.unlockAdultMode30DaysWithDiamonds().fold(
                 onSuccess = {
-                    _events.emit(HomeEvent.ShowMessage("Mode Dewasa (18+) aktif permanen."))
+                    _events.emit(HomeEvent.ShowMessage("Mode Dewasa (18+) aktif selama 30 hari (1 bulan)."))
                     onSuccess()
                 },
                 onFailure = { err ->
@@ -145,7 +153,7 @@ class HomeViewModel(
                 repository.activateOwnerVipPermanent()
                 _events.emit(HomeEvent.OwnerVipActivated)
                 _events.emit(
-                    HomeEvent.ShowMessage("Akses Owner dibuka! VIP Permanen & Mode 18+ tanpa batas aktif gratis.")
+                    HomeEvent.ShowMessage("Status Owner/Developer aktif permanen! Mode 18+ terbuka & saldo Diamond diatur ke 999.999.")
                 )
             }
             true

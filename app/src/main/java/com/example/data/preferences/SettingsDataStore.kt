@@ -7,9 +7,11 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -26,7 +28,10 @@ object DiamondEconomy {
     const val COST_REQUEST_PAP = 50
     const val COST_CREATE_VIDEO = 100
     const val COST_GACHA_PULL = 30
-    const val COST_ADULT_MODE_PERMANENT = 120
+    const val COST_ADULT_MODE_30_DAYS = 120
+    const val ADULT_MODE_DURATION_DAYS = 30L
+    const val ADULT_MODE_DURATION_MILLIS = ADULT_MODE_DURATION_DAYS * 24L * 60L * 60L * 1000L
+    const val OWNER_DEVELOPER_DIAMONDS = 999_999
 
     const val REWARD_DAILY_LOGIN = 1
     const val REWARD_DAILY_CHAT_15 = 2
@@ -77,6 +82,17 @@ object DiamondEconomy {
     )
 
     fun todayDateKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    fun formatDiamonds(amount: Int): String {
+        val formatter = NumberFormat.getIntegerInstance(Locale("id", "ID"))
+        return formatter.format(amount)
+    }
+
+    fun formatExpiryDate(epochMillis: Long): String {
+        if (epochMillis <= 0L) return "-"
+        val sdf = SimpleDateFormat("dd MMM yyyy", Locale("id", "ID"))
+        return sdf.format(Date(epochMillis))
+    }
 }
 
 enum class ReplyStyle(
@@ -112,6 +128,7 @@ data class AppSettings(
     val ageVerified18Plus: Boolean = false,
     val adultModeEnabled: Boolean = false,
     val adultModePurchased: Boolean = false,
+    val adultModeExpiresAtMillis: Long = 0L,
     val isVipUnlocked: Boolean = false,
     val isOwnerBypass: Boolean = false,
     val diamondBalance: Int = 0,
@@ -126,8 +143,11 @@ data class AppSettings(
     val userAvatarPath: String? = null,
     val userAccountId: String = "VC-104829"
 ) {
+    val hasActiveAdultAccess: Boolean
+        get() = isOwnerBypass || isVipUnlocked || (adultModePurchased && adultModeExpiresAtMillis > System.currentTimeMillis())
+
     val hasPermanentAdultAccess: Boolean
-        get() = adultModePurchased || isVipUnlocked
+        get() = isOwnerBypass || isVipUnlocked
 
     val claimableDailyRewardsCount: Int
         get() {
@@ -157,6 +177,7 @@ class SettingsDataStore(private val context: Context) {
     private val keyAgeVerified = booleanPreferencesKey("age_verified_18_plus")
     private val keyAdultMode = booleanPreferencesKey("adult_mode_enabled")
     private val keyAdultModePurchased = booleanPreferencesKey("adult_mode_purchased")
+    private val keyAdultModeExpiresAt = longPreferencesKey("adult_mode_expires_at")
     private val keyVipUnlocked = booleanPreferencesKey("vip_unlocked")
     private val keyOwnerBypass = booleanPreferencesKey("owner_bypass")
 
@@ -185,6 +206,14 @@ class SettingsDataStore(private val context: Context) {
         val storedDate = prefs[keyMissionDate]
         val isSameDay = storedDate == today
 
+        val now = System.currentTimeMillis()
+        val ownerBypass = prefs[keyOwnerBypass] ?: false
+        val vipUnlocked = prefs[keyVipUnlocked] ?: false
+        val expiresAtMillis = prefs[keyAdultModeExpiresAt] ?: 0L
+        val has30DayPass = expiresAtMillis > now
+        val hasAdultPass = ownerBypass || vipUnlocked || has30DayPass
+        val effectiveAdultEnabled = (prefs[keyAdultMode] ?: false) && hasAdultPass
+
         AppSettings(
             apiKey = prefs[keyApiKey].orEmpty(),
             modelName = validModel,
@@ -192,10 +221,11 @@ class SettingsDataStore(private val context: Context) {
             replyStyle = ReplyStyle.fromStored(prefs[keyReplyStyle]),
             autoVoiceEnabled = prefs[keyAutoVoice] ?: false,
             ageVerified18Plus = prefs[keyAgeVerified] ?: false,
-            adultModeEnabled = prefs[keyAdultMode] ?: false,
-            adultModePurchased = prefs[keyAdultModePurchased] ?: false,
-            isVipUnlocked = prefs[keyVipUnlocked] ?: false,
-            isOwnerBypass = prefs[keyOwnerBypass] ?: false,
+            adultModeEnabled = effectiveAdultEnabled,
+            adultModePurchased = has30DayPass,
+            adultModeExpiresAtMillis = if (has30DayPass) expiresAtMillis else 0L,
+            isVipUnlocked = vipUnlocked,
+            isOwnerBypass = ownerBypass,
             diamondBalance = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0),
             dailyLoginClaimedToday = if (isSameDay) (prefs[keyDailyLoginClaimed] ?: false) else false,
             dailyChatCountToday = if (isSameDay) (prefs[keyDailyChatCount] ?: 0).coerceAtLeast(0) else 0,
@@ -276,46 +306,78 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
-    suspend fun setAdultModeEnabled(enabled: Boolean) {
+    suspend fun expireAdultModeIfNeeded() {
+        val now = System.currentTimeMillis()
         context.settingsDataStore.edit { prefs ->
-            prefs[keyAdultMode] = enabled
-            if (enabled) {
-                prefs[keyAgeVerified] = true
+            val vip = prefs[keyVipUnlocked] ?: false
+            val owner = prefs[keyOwnerBypass] ?: false
+            val expiresAt = prefs[keyAdultModeExpiresAt] ?: 0L
+            if (!vip && !owner && expiresAt <= now) {
+                if (prefs[keyAdultMode] == true) {
+                    prefs[keyAdultMode] = false
+                }
+                if (prefs[keyAdultModePurchased] == true) {
+                    prefs[keyAdultModePurchased] = false
+                }
             }
         }
     }
 
-    suspend fun unlockAdultModePermanentWithDiamonds(): Result<Unit> {
+    suspend fun setAdultModeEnabled(enabled: Boolean) {
+        val now = System.currentTimeMillis()
+        context.settingsDataStore.edit { prefs ->
+            val vip = prefs[keyVipUnlocked] ?: false
+            val owner = prefs[keyOwnerBypass] ?: false
+            val expiresAt = prefs[keyAdultModeExpiresAt] ?: 0L
+            val hasAccess = vip || owner || expiresAt > now
+
+            if (enabled && hasAccess) {
+                prefs[keyAdultMode] = true
+                prefs[keyAgeVerified] = true
+            } else {
+                prefs[keyAdultMode] = false
+                if (!hasAccess) {
+                    prefs[keyAdultModePurchased] = false
+                }
+            }
+        }
+    }
+
+    suspend fun unlockAdultMode30DaysWithDiamonds(): Result<Long> {
         var success = false
-        var alreadyPurchased = false
         var currentBalance = 0
+        var expiresAtResult = 0L
+        val now = System.currentTimeMillis()
 
         context.settingsDataStore.edit { prefs ->
             val vip = prefs[keyVipUnlocked] ?: false
-            val purchased = prefs[keyAdultModePurchased] ?: false
+            val owner = prefs[keyOwnerBypass] ?: false
+            val existingExpiresAt = prefs[keyAdultModeExpiresAt] ?: 0L
             currentBalance = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
 
-            if (vip || purchased) {
-                alreadyPurchased = true
-                prefs[keyAdultModePurchased] = true
+            if (vip || owner || existingExpiresAt > now) {
+                expiresAtResult = if (existingExpiresAt > now) existingExpiresAt else 0L
+                prefs[keyAdultModePurchased] = existingExpiresAt > now || vip || owner
                 prefs[keyAgeVerified] = true
                 prefs[keyAdultMode] = true
                 success = true
-            } else if (currentBalance >= DiamondEconomy.COST_ADULT_MODE_PERMANENT) {
-                prefs[keyDiamondBalance] = currentBalance - DiamondEconomy.COST_ADULT_MODE_PERMANENT
+            } else if (currentBalance >= DiamondEconomy.COST_ADULT_MODE_30_DAYS) {
+                expiresAtResult = now + DiamondEconomy.ADULT_MODE_DURATION_MILLIS
+                prefs[keyDiamondBalance] = currentBalance - DiamondEconomy.COST_ADULT_MODE_30_DAYS
                 prefs[keyAdultModePurchased] = true
+                prefs[keyAdultModeExpiresAt] = expiresAtResult
                 prefs[keyAgeVerified] = true
                 prefs[keyAdultMode] = true
                 success = true
             }
         }
 
-        return when {
-            success -> Result.success(Unit)
-            alreadyPurchased -> Result.success(Unit)
-            else -> Result.failure(
+        return if (success) {
+            Result.success(expiresAtResult)
+        } else {
+            Result.failure(
                 IllegalStateException(
-                    "Saldo Diamond tidak cukup (butuh ${DiamondEconomy.COST_ADULT_MODE_PERMANENT} Diamond, saldo saat ini $currentBalance Diamond)."
+                    "Saldo Diamond tidak cukup (butuh ${DiamondEconomy.COST_ADULT_MODE_30_DAYS} Diamond, saldo saat ini $currentBalance Diamond)."
                 )
             )
         }
@@ -328,6 +390,7 @@ class SettingsDataStore(private val context: Context) {
             prefs[keyAdultModePurchased] = true
             prefs[keyAgeVerified] = true
             prefs[keyAdultMode] = true
+            prefs[keyDiamondBalance] = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
         }
     }
 
