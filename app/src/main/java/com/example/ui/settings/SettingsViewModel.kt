@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.preferences.AppSettings
+import com.example.data.preferences.ReplyStyle
 import com.example.data.repository.PersonaRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +19,8 @@ data class SettingsUiState(
     val isApiKeyVisible: Boolean = false,
     val modelName: String = AppSettings.DEFAULT_MODEL,
     val temperature: Float = AppSettings.DEFAULT_TEMPERATURE,
+    val replyStyle: ReplyStyle = ReplyStyle.SHORT,
+    val autoVoiceEnabled: Boolean = false,
     val isTestingConnection: Boolean = false,
     val statusMessage: String? = null,
     val isStatusSuccess: Boolean = false
@@ -38,7 +41,9 @@ class SettingsViewModel(
                     savedApiKey = initial.apiKey,
                     apiKeyInput = initial.apiKey,
                     modelName = initial.modelName,
-                    temperature = initial.temperature
+                    temperature = initial.temperature,
+                    replyStyle = initial.replyStyle,
+                    autoVoiceEnabled = initial.autoVoiceEnabled
                 )
             }
             repository.settingsFlow.collect { latest ->
@@ -46,7 +51,9 @@ class SettingsViewModel(
                     it.copy(
                         savedApiKey = latest.apiKey,
                         modelName = latest.modelName,
-                        temperature = latest.temperature
+                        temperature = latest.temperature,
+                        replyStyle = latest.replyStyle,
+                        autoVoiceEnabled = latest.autoVoiceEnabled
                     )
                 }
             }
@@ -101,6 +108,18 @@ class SettingsViewModel(
         viewModelScope.launch {
             repository.saveModelName(modelName)
             _uiState.update { it.copy(modelName = modelName, statusMessage = null) }
+        }
+    }
+
+    fun onReplyStyleSelected(style: ReplyStyle) {
+        viewModelScope.launch {
+            repository.saveReplyStyle(style)
+        }
+    }
+
+    fun onAutoVoiceToggled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.saveAutoVoiceEnabled(enabled)
         }
     }
 

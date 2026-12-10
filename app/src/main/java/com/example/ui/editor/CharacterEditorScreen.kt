@@ -24,17 +24,26 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -84,7 +93,7 @@ private val QuickTemplates = listOf(
     )
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CharacterEditorScreen(
     viewModel: CharacterEditorViewModel,
@@ -206,9 +215,10 @@ fun CharacterEditorScreen(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             OutlinedButton(
                                 onClick = {
@@ -219,7 +229,10 @@ fun CharacterEditorScreen(
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("pick_avatar_button")
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("pick_avatar_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.PhotoLibrary,
@@ -227,7 +240,28 @@ fun CharacterEditorScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Pilih Foto Galeri")
+                                Text("Galeri HP")
+                            }
+
+                            FilledTonalButton(
+                                onClick = viewModel::openAiGenerator,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("generate_ai_image_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Generate Gambar AI")
                             }
 
                             if (!uiState.avatarPath.isNullOrBlank()) {
@@ -411,6 +445,143 @@ fun CharacterEditorScreen(
             }
         }
     }
+
+    if (uiState.showAiGeneratorDialog) {
+        AiPortraitGeneratorDialog(
+            prompt = uiState.aiImagePrompt,
+            selectedStyle = uiState.aiImageStyle,
+            isGenerating = uiState.isGeneratingAiImage,
+            errorMessage = uiState.aiImageError,
+            onPromptChange = viewModel::onAiPromptChange,
+            onStyleSelected = viewModel::onAiStyleSelected,
+            onGenerate = viewModel::generateAiPortrait,
+            onDismiss = viewModel::dismissAiGenerator
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiPortraitGeneratorDialog(
+    prompt: String,
+    selectedStyle: String,
+    isGenerating: Boolean,
+    errorMessage: String?,
+    onPromptChange: (String) -> Unit,
+    onStyleSelected: (String) -> Unit,
+    onGenerate: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val styles = listOf("Anime Ilustrasi", "Semi-Realistis", "Fotorealistik")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Generate Gambar AI (3:4)",
+                    style = MaterialTheme.typography.titleLarge
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Gambar potret vertikal 3:4 akan otomatis menjadi foto profil sekaligus wallpaper default ruang chat.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = onPromptChange,
+                    label = { Text("Deskripsi Tampilan Karakter") },
+                    placeholder = {
+                        Text("Misal: Gadis berambut perak pendek, jaket kulit gelap, mata biru neon, senyum tipis...")
+                    },
+                    minLines = 3,
+                    maxLines = 5,
+                    enabled = !isGenerating,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ai_portrait_prompt_input")
+                )
+
+                Text(
+                    text = "Pilih Gaya Visual",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    styles.forEach { style ->
+                        val selected = selectedStyle == style
+                        FilterChip(
+                            selected = selected,
+                            onClick = { if (!isGenerating) onStyleSelected(style) },
+                            label = { Text(style) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            modifier = Modifier.testTag("ai_style_${style.replace(" ", "_").lowercase()}")
+                        )
+                    }
+                }
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onGenerate,
+                enabled = !isGenerating,
+                modifier = Modifier.testTag("confirm_generate_ai_image_button")
+            ) {
+                if (isGenerating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Membuat…")
+                } else {
+                    Text("Generate")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isGenerating) {
+                Text("Batal")
+            }
+        }
+    )
 }
 
 @Composable

@@ -14,24 +14,43 @@ import kotlinx.coroutines.withContext
 
 class AvatarStorageHelper(private val context: Context) {
 
-    private val avatarsDir: File
-        get() = File(context.filesDir, "avatars").apply {
-            if (!exists()) mkdirs()
-        }
-
-    suspend fun saveAvatarFromUri(uri: Uri): String? = withContext(Dispatchers.IO) {
-        runCatching {
-            val inputBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: return@withContext null
-            saveScaledJpegBytes(inputBytes)
-        }.getOrNull()
+    private fun subDir(name: String): File = File(context.filesDir, name).apply {
+        if (!exists()) mkdirs()
     }
 
-    suspend fun saveAvatarFromBase64(base64String: String): String? = withContext(Dispatchers.IO) {
+    suspend fun saveAvatarFromUri(uri: Uri): String? =
+        saveImageFromUri(uri, folder = "avatars", maxDim = 768)
+
+    suspend fun saveWallpaperFromUri(uri: Uri): String? =
+        saveImageFromUri(uri, folder = "wallpapers", maxDim = 1440)
+
+    suspend fun saveAvatarFromBase64(base64String: String): String? =
+        saveImageFromBase64(base64String, folder = "avatars", maxDim = 768)
+
+    suspend fun saveGeneratedPortraitBase64(base64String: String): String? =
+        saveImageFromBase64(base64String, folder = "avatars", maxDim = 1024)
+
+    suspend fun saveGachaCardImageBase64(base64String: String): String? =
+        saveImageFromBase64(base64String, folder = "gacha_cards", maxDim = 1024)
+
+    private suspend fun saveImageFromUri(uri: Uri, folder: String, maxDim: Int): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val inputBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: return@withContext null
+                saveScaledJpegBytes(inputBytes, folder = folder, maxDimension = maxDim)
+            }.getOrNull()
+        }
+
+    private suspend fun saveImageFromBase64(
+        base64String: String,
+        folder: String,
+        maxDim: Int
+    ): String? = withContext(Dispatchers.IO) {
         if (base64String.isBlank()) return@withContext null
         runCatching {
             val bytes = Base64.decode(base64String, Base64.DEFAULT)
-            saveScaledJpegBytes(bytes)
+            saveScaledJpegBytes(bytes, folder = folder, maxDimension = maxDim)
         }.getOrNull()
     }
 
@@ -45,19 +64,25 @@ class AvatarStorageHelper(private val context: Context) {
         }.getOrNull()
     }
 
-    fun deleteAvatarFile(avatarPath: String?) {
-        if (avatarPath.isNullOrBlank()) return
+    fun deleteManagedFile(path: String?) {
+        if (path.isNullOrBlank()) return
         runCatching {
-            val file = File(avatarPath)
-            if (file.exists() && file.parentFile?.absolutePath == avatarsDir.absolutePath) {
+            val file = File(path)
+            val parentName = file.parentFile?.name
+            if (file.exists() && parentName in setOf("avatars", "wallpapers", "gacha_cards")) {
                 file.delete()
             }
         }
     }
 
-    private fun saveScaledJpegBytes(rawBytes: ByteArray): String? {
+    fun deleteAvatarFile(avatarPath: String?) = deleteManagedFile(avatarPath)
+
+    private fun saveScaledJpegBytes(
+        rawBytes: ByteArray,
+        folder: String,
+        maxDimension: Int
+    ): String? {
         val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return null
-        val maxDimension = 512
         val width = decoded.width
         val height = decoded.height
         val scaledBitmap = if (width > maxDimension || height > maxDimension) {
@@ -71,9 +96,9 @@ class AvatarStorageHelper(private val context: Context) {
             decoded
         }
 
-        val outFile = File(avatarsDir, "avatar_${UUID.randomUUID()}.jpg")
+        val outFile = File(subDir(folder), "${folder}_${UUID.randomUUID()}.jpg")
         val baos = ByteArrayOutputStream()
-        scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 86, baos)
+        scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 88, baos)
         scaledBitmap.recycle()
 
         FileOutputStream(outFile).use { fos ->

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">PersonaAI</string>
+    <string name="app_name">VelvetChat</string>
     <string name="tab_characters">Karakter</string>
     <string name="tab_settings">Pengaturan</string>
     <string name="new_character">Buat Karakter</string>

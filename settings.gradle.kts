@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "PersonaAI"
+rootProject.name = "VelvetChat"
 
 include(":app")

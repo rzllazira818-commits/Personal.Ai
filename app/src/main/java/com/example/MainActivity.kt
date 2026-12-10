@@ -44,12 +44,17 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.repository.PersonaRepository
+import com.example.ui.affinity.AffinityScreen
 import com.example.ui.chat.ChatScreen
 import com.example.ui.chat.ChatViewModel
 import com.example.ui.editor.CharacterEditorScreen
 import com.example.ui.editor.CharacterEditorViewModel
+import com.example.ui.gacha.GachaScreen
+import com.example.ui.gacha.GachaViewModel
 import com.example.ui.home.HomeScreen
 import com.example.ui.home.HomeViewModel
+import com.example.ui.profile.CharacterProfileScreen
+import com.example.ui.profile.CharacterProfileViewModel
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
 import com.example.ui.theme.PersonaAITheme
@@ -59,10 +64,16 @@ object AppRoutes {
     const val SETTINGS = "settings"
     const val CHAT = "chat/{characterId}"
     const val EDITOR = "editor?characterId={characterId}"
+    const val PROFILE = "profile/{characterId}"
+    const val AFFINITY = "affinity/{characterId}"
+    const val GACHA = "gacha/{characterId}"
 
     fun chat(characterId: String): String = "chat/$characterId"
     fun editor(characterId: String? = null): String =
         if (characterId.isNullOrBlank()) "editor" else "editor?characterId=$characterId"
+    fun profile(characterId: String): String = "profile/$characterId"
+    fun affinity(characterId: String): String = "affinity/$characterId"
+    fun gacha(characterId: String): String = "gacha/$characterId"
 }
 
 class MainActivity : ComponentActivity() {
@@ -313,6 +324,9 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                         ChatScreen(
                             viewModel = chatVm,
                             onNavigateBack = { navController.popBackStack() },
+                            onOpenProfile = { id ->
+                                navController.navigate(AppRoutes.profile(id))
+                            },
                             onEditCharacter = { id ->
                                 navController.navigate(AppRoutes.editor(id))
                             },
@@ -322,6 +336,69 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             onShareJsonUri = { uri, name ->
                                 launchJsonShareChooser(context, uri, name)
                             }
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.PROFILE,
+                        arguments = listOf(
+                            navArgument("characterId") {
+                                type = NavType.StringType
+                            }
+                        )
+                    ) { entry ->
+                        val characterId = entry.arguments?.getString("characterId") ?: return@composable
+                        val profileVm: CharacterProfileViewModel = viewModel(
+                            factory = CharacterProfileViewModel.Factory(repository, characterId)
+                        )
+                        CharacterProfileScreen(
+                            viewModel = profileVm,
+                            onNavigateBack = { navController.popBackStack() },
+                            onEditCharacter = { id ->
+                                navController.navigate(AppRoutes.editor(id))
+                            },
+                            onOpenAffinity = { id ->
+                                navController.navigate(AppRoutes.affinity(id))
+                            },
+                            onOpenGacha = { id ->
+                                navController.navigate(AppRoutes.gacha(id))
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.AFFINITY,
+                        arguments = listOf(
+                            navArgument("characterId") {
+                                type = NavType.StringType
+                            }
+                        )
+                    ) { entry ->
+                        val characterId = entry.arguments?.getString("characterId") ?: return@composable
+                        val profileVm: CharacterProfileViewModel = viewModel(
+                            factory = CharacterProfileViewModel.Factory(repository, characterId)
+                        )
+                        AffinityScreen(
+                            viewModel = profileVm,
+                            onNavigateBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.GACHA,
+                        arguments = listOf(
+                            navArgument("characterId") {
+                                type = NavType.StringType
+                            }
+                        )
+                    ) { entry ->
+                        val characterId = entry.arguments?.getString("characterId") ?: return@composable
+                        val gachaVm: GachaViewModel = viewModel(
+                            factory = GachaViewModel.Factory(repository, characterId)
+                        )
+                        GachaScreen(
+                            viewModel = gachaVm,
+                            onNavigateBack = { navController.popBackStack() }
                         )
                     }
                 }

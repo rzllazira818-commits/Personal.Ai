@@ -1,6 +1,8 @@
 package com.example.ui.chat
 
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
@@ -11,6 +13,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,41 +35,55 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,14 +92,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.data.local.AffinityTier
+import com.example.data.local.CharacterEntity
 import com.example.data.local.ChatMessageEntity
+import com.example.data.local.GachaCardEntity
+import com.example.data.preferences.ReplyStyle
 import com.example.ui.components.CharacterAvatar
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -90,6 +120,7 @@ import java.util.Locale
 fun ChatScreen(
     viewModel: ChatViewModel,
     onNavigateBack: () -> Unit,
+    onOpenProfile: (String) -> Unit,
     onEditCharacter: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onShareJsonUri: (android.net.Uri, String) -> Unit,
@@ -100,6 +131,16 @@ fun ChatScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var menuExpanded by remember { mutableStateOf(false) }
 
+    val context = LocalContext.current
+    val voiceManager = remember(context) { VoiceTtsManager(context) }
+    val speakingMessageId by voiceManager.speakingMessageId.collectAsStateWithLifecycle()
+
+    DisposableEffect(voiceManager) {
+        onDispose {
+            voiceManager.release()
+        }
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -108,11 +149,20 @@ fun ChatScreen(
         }
     }
 
+    val wallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.pickWallpaperFromGallery(uri)
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is ChatEvent.ShowSnackbar -> snackbarHostState.showSnackbar(event.message)
                 is ChatEvent.LaunchShareJson -> onShareJsonUri(event.uri, event.characterName)
+                is ChatEvent.SpeakAutoReply -> voiceManager.speakDialogue(event.messageId, event.content)
             }
         }
     }
@@ -128,298 +178,473 @@ fun ChatScreen(
     val accentColor = remember(character?.accentColorHex) {
         Color(character?.accentColorHex ?: 0xFF38BDF8L)
     }
+    val wallpaperFile = remember(character?.wallpaperPath, character?.avatarPath) {
+        val candidate = character?.wallpaperPath ?: character?.avatarPath
+        candidate?.takeIf { it.isNotBlank() && File(it).exists() }?.let { File(it) }
+    }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (character != null) {
-                            CharacterAvatar(
-                                name = character.name,
-                                avatarPath = character.avatarPath,
-                                accentColorHex = character.accentColorHex,
-                                size = 38.dp
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Text(
-                                text = character?.name ?: "Memuat…",
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (uiState.isTyping) {
-                                    "Sedang mengetik…"
-                                } else {
-                                    uiState.modelName
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (uiState.isTyping) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onNavigateBack,
-                        modifier = Modifier.testTag("chat_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Kembali ke daftar karakter"
-                        )
-                    }
-                },
-                actions = {
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.testTag("chat_menu_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = "Menu obrolan"
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false },
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        ) {
-                            if (character != null) {
-                                DropdownMenuItem(
-                                    text = { Text("Edit Karakter") },
-                                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onEditCharacter(character.id)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Ekspor ke File JSON") },
-                                    leadingIcon = { Icon(Icons.Rounded.FileUpload, contentDescription = null) },
-                                    onClick = {
-                                        menuExpanded = false
-                                        val safeName = character.name
-                                            .lowercase()
-                                            .replace(Regex("[^a-z0-9]+"), "_")
-                                            .trim('_')
-                                            .ifBlank { "karakter" }
-                                        exportLauncher.launch("${safeName}_persona.json")
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Bagikan JSON") },
-                                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                                    onClick = {
-                                        menuExpanded = false
-                                        viewModel.shareCharacterJson()
-                                    }
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text("Reset Obrolan") },
-                                leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    viewModel.resetConversation()
-                                }
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                )
-            )
-        },
-        bottomBar = {
-            ChatComposerBar(
-                inputText = uiState.inputText,
-                characterName = character?.name ?: "karakter",
-                isTyping = uiState.isTyping,
-                onInputChange = viewModel::onInputChange,
-                onSend = viewModel::sendMessage
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            AnimatedVisibility(visible = !uiState.isApiKeyConfigured) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Key,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Gemini API Key belum diatur.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                        TextButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.testTag("chat_open_settings_button")
-                        ) {
-                            Text(
-                                text = "Atur Key",
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                        }
-                    }
-                }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Immersive full-bleed character wallpaper with subtle blur + dark gradient overlay
+        if (wallpaperFile != null) {
+            val imageModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                Modifier
+                    .fillMaxSize()
+                    .blur(6.dp)
+            } else {
+                Modifier.fillMaxSize()
             }
-
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(wallpaperFile)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = "Wallpaper ruang obrolan",
+                contentScale = ContentScale.Crop,
+                modifier = imageModifier
+            )
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                if (uiState.messages.isEmpty() && !uiState.isTyping) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Mulai percakapan dengan ${character?.name ?: "karakter ini"}.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xBD070B13),
+                                Color(0xAD070B13),
+                                Color(0xC7070B13)
+                            )
                         )
-                    }
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(
-                            horizontal = 14.dp,
-                            vertical = 14.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .widthIn(max = 760.dp)
-                            .fillMaxSize()
-                    ) {
-                        itemsIndexed(
-                            items = uiState.messages,
-                            key = { _, msg -> msg.id }
-                        ) { index, message ->
-                            val isLast = index == uiState.messages.lastIndex
-                            ChatMessageBubble(
-                                message = message,
-                                characterName = character?.name ?: "AI",
-                                avatarPath = character?.avatarPath,
-                                accentColorHex = character?.accentColorHex ?: 0xFF38BDF8L,
-                                accentColor = accentColor,
-                                showLastMessageActions = isLast && !uiState.isTyping,
-                                onEditLastMessage = viewModel::requestEditLastMessage,
-                                onDeleteLastMessage = viewModel::requestDeleteLastMessage
+                    )
+            )
+        }
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = character != null) {
+                                    character?.let { onOpenProfile(it.id) }
+                                }
+                                .padding(vertical = 4.dp, horizontal = 4.dp)
+                                .testTag("chat_header_profile_button")
+                        ) {
+                            if (character != null) {
+                                CharacterAvatar(
+                                    name = character.name,
+                                    avatarPath = character.avatarPath,
+                                    accentColorHex = character.accentColorHex,
+                                    size = 40.dp
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                                Text(
+                                    text = character?.name ?: "Memuat…",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val subtitleText = when {
+                                    uiState.isTyping -> "Sedang mengetik…"
+                                    character != null -> {
+                                        val tier = AffinityTier.forLevel(character.level)
+                                        "Lv.${character.level} ${tier.displayName} • ${uiState.modelName}"
+                                    }
+                                    else -> uiState.modelName
+                                }
+                                Text(
+                                    text = subtitleText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (uiState.isTyping) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        Color(0xFFCBD5E1)
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onNavigateBack,
+                            modifier = Modifier.testTag("chat_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Kembali ke daftar karakter",
+                                tint = Color.White
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = viewModel::toggleAutoVoice,
+                            modifier = Modifier.testTag("chat_auto_voice_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.autoVoiceEnabled) {
+                                    Icons.AutoMirrored.Rounded.VolumeUp
+                                } else {
+                                    Icons.AutoMirrored.Rounded.VolumeOff
+                                },
+                                contentDescription = if (uiState.autoVoiceEnabled) {
+                                    "Matikan Auto-Voice"
+                                } else {
+                                    "Aktifkan Auto-Voice"
+                                },
+                                tint = if (uiState.autoVoiceEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color(0xFF94A3B8)
+                                }
                             )
                         }
 
-                        if (uiState.isTyping) {
-                            item(key = "typing_indicator") {
-                                TypingIndicatorBubble(
-                                    characterName = character?.name ?: "AI",
-                                    avatarPath = character?.avatarPath,
-                                    accentColorHex = character?.accentColorHex ?: 0xFF38BDF8L
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                modifier = Modifier.testTag("chat_menu_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "Menu obrolan",
+                                    tint = Color.White
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false },
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                if (character != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Profil & Kedekatan") },
+                                        leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onOpenProfile(character.id)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Ganti Wallpaper") },
+                                        leadingIcon = { Icon(Icons.Rounded.Wallpaper, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            viewModel.openWallpaperSheet()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("Auto-Voice")
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = uiState.autoVoiceEnabled,
+                                                    onCheckedChange = null
+                                                )
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            viewModel.toggleAutoVoice()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Edit Karakter") },
+                                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onEditCharacter(character.id)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Ekspor ke File JSON") },
+                                        leadingIcon = { Icon(Icons.Rounded.FileUpload, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            val safeName = character.name
+                                                .lowercase()
+                                                .replace(Regex("[^a-z0-9]+"), "_")
+                                                .trim('_')
+                                                .ifBlank { "karakter" }
+                                            exportLauncher.launch("${safeName}_persona.json")
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Bagikan JSON") },
+                                        leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            viewModel.shareCharacterJson()
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Reset Obrolan") },
+                                    leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        viewModel.resetConversation()
+                                    }
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color(0x99080C16)
+                    )
+                )
+            },
+            bottomBar = {
+                ChatComposerBar(
+                    inputText = uiState.inputText,
+                    characterName = character?.name ?: "karakter",
+                    isTyping = uiState.isTyping,
+                    onInputChange = viewModel::onInputChange,
+                    onSend = viewModel::sendMessage
+                )
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                // Reply style quick strip + missing key alert
+                AnimatedVisibility(visible = !uiState.isApiKeyConfigured) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.9f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Key,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Gemini API Key belum diatur.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                            TextButton(
+                                onClick = onOpenSettings,
+                                modifier = Modifier.testTag("chat_open_settings_button")
+                            ) {
+                                Text(
+                                    text = "Atur Key",
+                                    color = MaterialTheme.colorScheme.onErrorContainer
                                 )
                             }
                         }
                     }
                 }
-            }
 
-            AnimatedVisibility(visible = uiState.errorMessage != null) {
-                uiState.errorMessage?.let { err ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                // Compact Reply Style quick chips strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ReplyStyle.entries.forEach { styleOption ->
+                        val selected = uiState.replyStyle == styleOption
+                        val shortLabel = when (styleOption) {
+                            ReplyStyle.SHORT -> "Singkat"
+                            ReplyStyle.MEDIUM -> "Sedang"
+                            ReplyStyle.LONG -> "Roleplay"
+                        }
+                        FilterChip(
+                            selected = selected,
+                            onClick = { viewModel.setReplyStyle(styleOption) },
+                            label = {
+                                Text(
+                                    text = shortLabel,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = Color(0x88101726),
+                                labelColor = Color(0xFFCBD5E1),
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = Color.White.copy(alpha = 0.16f),
+                                selectedBorderColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier.testTag("chat_reply_style_${styleOption.name.lowercase()}")
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    if (uiState.messages.isEmpty() && !uiState.isTyping) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(
-                                    onClick = viewModel::retryLastTurn,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        "Coba Lagi",
-                                        color = MaterialTheme.colorScheme.onErrorContainer
+                            Surface(
+                                color = Color(0x99101726),
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                            ) {
+                                Text(
+                                    text = "Mulai percakapan dengan ${character?.name ?: "karakter ini"}.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color(0xFFE2E8F0),
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(
+                                horizontal = 14.dp,
+                                vertical = 12.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .widthIn(max = 760.dp)
+                                .fillMaxSize()
+                        ) {
+                            itemsIndexed(
+                                items = uiState.messages,
+                                key = { _, msg -> msg.id }
+                            ) { index, message ->
+                                val isLast = index == uiState.messages.lastIndex
+                                ChatMessageBubble(
+                                    message = message,
+                                    characterName = character?.name ?: "AI",
+                                    avatarPath = character?.avatarPath,
+                                    accentColorHex = character?.accentColorHex ?: 0xFF38BDF8L,
+                                    accentColor = accentColor,
+                                    isSpeakingThis = speakingMessageId == message.id,
+                                    onToggleSpeak = {
+                                        voiceManager.toggleSpeak(message.id, message.content)
+                                    },
+                                    showLastMessageActions = isLast && !uiState.isTyping,
+                                    onEditLastMessage = viewModel::requestEditLastMessage,
+                                    onDeleteLastMessage = viewModel::requestDeleteLastMessage
+                                )
+                            }
+
+                            if (uiState.isTyping) {
+                                item(key = "typing_indicator") {
+                                    TypingIndicatorBubble(
+                                        characterName = character?.name ?: "AI",
+                                        avatarPath = character?.avatarPath,
+                                        accentColorHex = character?.accentColorHex ?: 0xFF38BDF8L
                                     )
                                 }
-                                TextButton(
-                                    onClick = onOpenSettings,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        "Pengaturan",
-                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                    )
-                                }
-                                Spacer(modifier = Modifier.weight(1f))
-                                TextButton(
-                                    onClick = viewModel::dismissError,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        "Tutup",
-                                        color = MaterialTheme.colorScheme.onErrorContainer
-                                    )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = uiState.errorMessage != null) {
+                    uiState.errorMessage?.let { err ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(
+                                        onClick = viewModel::retryLastTurn,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            "Coba Lagi",
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = onOpenSettings,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            "Pengaturan",
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    TextButton(
+                                        onClick = viewModel::dismissError,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            "Tutup",
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -427,6 +652,21 @@ fun ChatScreen(
                 }
             }
         }
+    }
+
+    // Wallpaper Picker Bottom Sheet
+    if (uiState.showWallpaperSheet && character != null) {
+        WallpaperPickerBottomSheet(
+            character = character,
+            gachaCards = uiState.gachaCards,
+            onSelectPath = viewModel::setWallpaperPath,
+            onUploadFromGallery = {
+                wallpaperPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onDismiss = viewModel::dismissWallpaperSheet
+        )
     }
 
     // Edit Last Message Dialog
@@ -519,6 +759,142 @@ fun ChatScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WallpaperPickerBottomSheet(
+    character: CharacterEntity,
+    gachaCards: List<GachaCardEntity>,
+    onSelectPath: (String?) -> Unit,
+    onUploadFromGallery: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val cardImages = remember(gachaCards) {
+        gachaCards.filter { !it.imagePath.isNullOrBlank() && File(it.imagePath).exists() }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Ganti Wallpaper Obrolan",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = onUploadFromGallery,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("wallpaper_gallery_button")
+                ) {
+                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Galeri HP")
+                }
+
+                if (!character.avatarPath.isNullOrBlank() && File(character.avatarPath).exists()) {
+                    OutlinedButton(
+                        onClick = { onSelectPath(character.avatarPath) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("wallpaper_profile_button")
+                    ) {
+                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Foto Profil")
+                    }
+                }
+            }
+
+            if (cardImages.isNotEmpty()) {
+                Text(
+                    text = "Dari Koleksi Kartu Gacha",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    cardImages.forEach { card ->
+                        Surface(
+                            onClick = { onSelectPath(card.imagePath) },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(
+                                width = if (character.wallpaperPath == card.imagePath) 2.dp else 1.dp,
+                                color = if (character.wallpaperPath == card.imagePath) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                }
+                            ),
+                            modifier = Modifier
+                                .width(84.dp)
+                                .aspectRatio(3f / 4f)
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(File(card.imagePath!!))
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = card.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Surface(
+                                    color = Color(0xAA090D16),
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                ) {
+                                    Text(
+                                        text = card.rarity,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            TextButton(
+                onClick = { onSelectPath("") },
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .testTag("wallpaper_plain_button")
+            ) {
+                Text("Gunakan Latar Gelap Polos")
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
 @Composable
 private fun ChatMessageBubble(
     message: ChatMessageEntity,
@@ -526,6 +902,8 @@ private fun ChatMessageBubble(
     avatarPath: String?,
     accentColorHex: Long,
     accentColor: Color,
+    isSpeakingThis: Boolean,
+    onToggleSpeak: () -> Unit,
     showLastMessageActions: Boolean,
     onEditLastMessage: () -> Unit,
     onDeleteLastMessage: () -> Unit
@@ -533,6 +911,13 @@ private fun ChatMessageBubble(
     val isUser = message.role == "user"
     val timeText = remember(message.timestamp) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.timestamp))
+    }
+    val formattedText = remember(message.content, isUser) {
+        ChatTextFormatter.formatActionDialogue(
+            rawText = message.content,
+            actionColor = Color(0xFF94A3B8),
+            dialogueColor = if (isUser) Color(0xFFE0F2FE) else Color(0xFFF8FAFC)
+        )
     }
 
     Column(
@@ -554,6 +939,7 @@ private fun ChatMessageBubble(
                 )
             }
 
+            // Glassmorphism semi-transparent bubble
             Surface(
                 shape = RoundedCornerShape(
                     topStart = 18.dp,
@@ -562,15 +948,18 @@ private fun ChatMessageBubble(
                     bottomEnd = if (isUser) 4.dp else 18.dp
                 ),
                 color = if (isUser) {
-                    MaterialTheme.colorScheme.primaryContainer
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainerHigh
+                    Color(0xB80F172A)
                 },
-                border = if (isUser) {
-                    null
-                } else {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isUser) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    } else {
+                        Color.White.copy(alpha = 0.14f)
+                    }
+                ),
                 modifier = Modifier.widthIn(max = 320.dp)
             ) {
                 Column(
@@ -584,26 +973,60 @@ private fun ChatMessageBubble(
                             modifier = Modifier.padding(bottom = 4.dp)
                         )
                     }
+
                     Text(
-                        text = message.content,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (isUser) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
+                        text = formattedText,
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!isUser) {
+                            val hasDialogue = remember(message.content) {
+                                ChatTextFormatter.extractDialogueOnlyForVoice(message.content).isNotBlank()
+                            }
+                            if (hasDialogue) {
+                                IconButton(
+                                    onClick = onToggleSpeak,
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("speak_message_button_${message.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSpeakingThis) {
+                                            Icons.Rounded.Stop
+                                        } else {
+                                            Icons.AutoMirrored.Rounded.VolumeUp
+                                        },
+                                        contentDescription = if (isSpeakingThis) {
+                                            "Hentikan suara"
+                                        } else {
+                                            "Bacakan dialog"
+                                        },
+                                        tint = if (isSpeakingThis) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            Color(0xFF94A3B8)
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.width(1.dp))
+                            }
                         }
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = timeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isUser) {
-                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.align(Alignment.End)
-                    )
+
+                        Text(
+                            text = timeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFCBD5E1).copy(alpha = 0.78f)
+                        )
+                    }
                 }
             }
         }
@@ -628,13 +1051,13 @@ private fun ChatMessageBubble(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = "Edit pesan terakhir",
                         modifier = Modifier.size(15.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = Color(0xFFCBD5E1)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "Edit",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = Color(0xFFCBD5E1)
                     )
                 }
 
@@ -719,8 +1142,8 @@ private fun TypingIndicatorBubble(
                 bottomStart = 4.dp,
                 bottomEnd = 18.dp
             ),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            color = Color(0xB80F172A),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -741,7 +1164,7 @@ private fun TypingIndicatorBubble(
                 Text(
                     text = "Sedang mengetik…",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = Color(0xFFCBD5E1)
                 )
             }
         }
@@ -757,13 +1180,13 @@ private fun ChatComposerBar(
     onSend: () -> Unit
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        tonalElevation = 4.dp,
+        color = Color(0xCC090D16),
+        tonalElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .border(
                 width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
+                color = Color.White.copy(alpha = 0.10f)
             )
     ) {
         Box(
@@ -775,7 +1198,9 @@ private fun ChatComposerBar(
             contentAlignment = Alignment.Center
         ) {
             Row(
-                modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth(),
                 verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -787,16 +1212,18 @@ private fun ChatComposerBar(
                             text = "Kirim pesan ke $characterName…",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = Color(0xFF94A3B8)
                         )
                     },
                     maxLines = 5,
                     shape = RoundedCornerShape(24.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedContainerColor = Color(0xB3172033),
+                        unfocusedContainerColor = Color(0x99172033),
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -810,8 +1237,8 @@ private fun ChatComposerBar(
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        disabledContainerColor = Color(0x80172033),
+                        disabledContentColor = Color(0xFF64748B)
                     ),
                     modifier = Modifier
                         .size(50.dp)

@@ -14,6 +14,7 @@ class PersonaApplication : Application() {
             context = this,
             characterDao = db.characterDao(),
             chatMessageDao = db.chatMessageDao(),
+            gachaCardDao = db.gachaCardDao(),
             settingsDataStore = SettingsDataStore(this),
             geminiApiService = GeminiApiService(),
             avatarStorageHelper = AvatarStorageHelper(this)

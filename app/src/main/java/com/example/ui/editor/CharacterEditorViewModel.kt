@@ -16,13 +16,19 @@ data class CharacterEditorUiState(
     val existingId: String? = null,
     val name: String = "",
     val avatarPath: String? = null,
+    val wallpaperPath: String? = null,
     val accentColorHex: Long = CharacterAccentOptions.first(),
     val greeting: String = "",
     val systemPrompt: String = "",
     val nameError: String? = null,
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
-    val isPickingAvatar: Boolean = false
+    val isPickingAvatar: Boolean = false,
+    val showAiGeneratorDialog: Boolean = false,
+    val aiImagePrompt: String = "",
+    val aiImageStyle: String = "Anime Ilustrasi",
+    val isGeneratingAiImage: Boolean = false,
+    val aiImageError: String? = null
 )
 
 class CharacterEditorViewModel(
@@ -48,6 +54,7 @@ class CharacterEditorViewModel(
                             existingId = char.id,
                             name = char.name,
                             avatarPath = char.avatarPath,
+                            wallpaperPath = char.wallpaperPath,
                             accentColorHex = char.accentColorHex,
                             greeting = char.greeting,
                             systemPrompt = char.systemPrompt,
@@ -90,9 +97,15 @@ class CharacterEditorViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isPickingAvatar = true) }
             val savedPath = repository.savePickedAvatar(uri)
-            _uiState.update {
-                it.copy(
-                    avatarPath = savedPath ?: it.avatarPath,
+            _uiState.update { state ->
+                val updatedWallpaper = if (state.wallpaperPath == null || state.wallpaperPath == state.avatarPath) {
+                    savedPath ?: state.wallpaperPath
+                } else {
+                    state.wallpaperPath
+                }
+                state.copy(
+                    avatarPath = savedPath ?: state.avatarPath,
+                    wallpaperPath = updatedWallpaper,
                     isPickingAvatar = false
                 )
             }
@@ -100,7 +113,72 @@ class CharacterEditorViewModel(
     }
 
     fun removeAvatar() {
-        _uiState.update { it.copy(avatarPath = null) }
+        _uiState.update { state ->
+            val updatedWallpaper = if (state.wallpaperPath == state.avatarPath) null else state.wallpaperPath
+            state.copy(avatarPath = null, wallpaperPath = updatedWallpaper)
+        }
+    }
+
+    fun openAiGenerator() {
+        _uiState.update {
+            it.copy(
+                showAiGeneratorDialog = true,
+                aiImageError = null,
+                aiImagePrompt = it.aiImagePrompt.ifBlank {
+                    it.systemPrompt.take(120)
+                }
+            )
+        }
+    }
+
+    fun dismissAiGenerator() {
+        if (_uiState.value.isGeneratingAiImage) return
+        _uiState.update { it.copy(showAiGeneratorDialog = false, aiImageError = null) }
+    }
+
+    fun onAiPromptChange(value: String) {
+        _uiState.update { it.copy(aiImagePrompt = value, aiImageError = null) }
+    }
+
+    fun onAiStyleSelected(style: String) {
+        _uiState.update { it.copy(aiImageStyle = style) }
+    }
+
+    fun generateAiPortrait() {
+        val current = _uiState.value
+        val prompt = current.aiImagePrompt.trim()
+        if (prompt.isEmpty()) {
+            _uiState.update { it.copy(aiImageError = "Masukkan deskripsi tampilan karakter.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGeneratingAiImage = true, aiImageError = null) }
+            val result = repository.generateCharacterPortrait(
+                description = prompt,
+                styleLabel = current.aiImageStyle
+            )
+            result.fold(
+                onSuccess = { path ->
+                    _uiState.update {
+                        it.copy(
+                            avatarPath = path,
+                            wallpaperPath = path,
+                            isGeneratingAiImage = false,
+                            showAiGeneratorDialog = false,
+                            aiImageError = null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isGeneratingAiImage = false,
+                            aiImageError = err.message ?: "Gagal generate gambar karakter."
+                        )
+                    }
+                }
+            )
+        }
     }
 
     fun saveCharacter(onSaved: (String) -> Unit) {
@@ -116,6 +194,7 @@ class CharacterEditorViewModel(
                 existingId = current.existingId,
                 name = trimmedName,
                 avatarPath = current.avatarPath,
+                wallpaperPath = current.wallpaperPath,
                 accentColorHex = current.accentColorHex,
                 greeting = current.greeting,
                 systemPrompt = current.systemPrompt

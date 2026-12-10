@@ -20,7 +20,7 @@ object CharacterJsonCodec {
     ): String {
         val obj = JSONObject().apply {
             put("schemaVersion", SCHEMA_VERSION)
-            put("app", "PersonaAI")
+            put("app", "VelvetChat")
             put("name", character.name)
             put("greeting", character.greeting)
             put("systemPrompt", character.systemPrompt)

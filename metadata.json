@@ -1,6 +1,6 @@
 {
-  "name": "PersonaAI",
-  "description": "Aplikasi chat AI multi-karakter bergaya modern mode gelap dengan sistem Bring Your Own Key (Gemini 3.5 Flash Lite), penyimpanan offline lokal, serta ekspor dan impor profil karakter JSON.",
+  "name": "VelvetChat",
+  "description": "Aplikasi chat AI multi-karakter dark-mode imersif bergaya VelvetChat dengan wallpaper ruang obrolan, generator potret AI, suara karakter TTS, tingkat kedekatan, dan koleksi kartu gacha.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

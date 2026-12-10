@@ -6,6 +6,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.CharacterEntity
 import com.example.data.local.ChatMessageEntity
+import com.example.data.local.GachaCardEntity
+import com.example.data.preferences.AppSettings
+import com.example.data.preferences.ReplyStyle
 import com.example.data.repository.PersonaRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,24 +16,30 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class ChatUiState(
     val character: CharacterEntity? = null,
     val messages: List<ChatMessageEntity> = emptyList(),
+    val gachaCards: List<GachaCardEntity> = emptyList(),
     val inputText: String = "",
     val isTyping: Boolean = false,
     val isApiKeyConfigured: Boolean = false,
-    val modelName: String = com.example.data.preferences.AppSettings.DEFAULT_MODEL,
+    val modelName: String = AppSettings.DEFAULT_MODEL,
+    val replyStyle: ReplyStyle = ReplyStyle.SHORT,
+    val autoVoiceEnabled: Boolean = false,
     val errorMessage: String? = null,
     val editingMessage: ChatMessageEntity? = null,
-    val showDeleteLastConfirm: Boolean = false
+    val showDeleteLastConfirm: Boolean = false,
+    val showWallpaperSheet: Boolean = false
 )
 
 sealed interface ChatEvent {
     data class ShowSnackbar(val message: String) : ChatEvent
     data class LaunchShareJson(val uri: Uri, val characterName: String) : ChatEvent
+    data class SpeakAutoReply(val messageId: Long, val content: String) : ChatEvent
 }
 
 class ChatViewModel(
@@ -43,6 +52,7 @@ class ChatViewModel(
     private val errorMessageFlow = MutableStateFlow<String?>(null)
     private val editingMessageFlow = MutableStateFlow<ChatMessageEntity?>(null)
     private val showDeleteConfirmFlow = MutableStateFlow(false)
+    private val showWallpaperSheetFlow = MutableStateFlow(false)
 
     private val _events = MutableSharedFlow<ChatEvent>()
     val events = _events.asSharedFlow()
@@ -50,17 +60,19 @@ class ChatViewModel(
     private val modalStateFlow = combine(
         errorMessageFlow,
         editingMessageFlow,
-        showDeleteConfirmFlow
-    ) { error, editing, deleteConfirm ->
-        Triple(error, editing, deleteConfirm)
+        showDeleteConfirmFlow,
+        showWallpaperSheetFlow
+    ) { error, editing, deleteConfirm, wallpaperSheet ->
+        listOf(error, editing, deleteConfirm, wallpaperSheet)
     }
 
     private val chatDataFlow = combine(
         repository.observeCharacter(characterId),
         repository.observeMessages(characterId),
+        repository.observeGachaCards(characterId),
         repository.settingsFlow
-    ) { character, messages, settings ->
-        Triple(character, messages, settings)
+    ) { character, messages, cards, settings ->
+        ChatDataBundle(character, messages, cards, settings)
     }
 
     private val inputStateFlow = combine(
@@ -74,22 +86,33 @@ class ChatViewModel(
         chatDataFlow,
         inputStateFlow,
         modalStateFlow
-    ) { (character, messages, settings), (input, isTyping), (error, editing, deleteConfirm) ->
+    ) { bundle, (input, isTyping), modals ->
         ChatUiState(
-            character = character,
-            messages = messages,
+            character = bundle.character,
+            messages = bundle.messages,
+            gachaCards = bundle.cards,
             inputText = input,
             isTyping = isTyping,
-            isApiKeyConfigured = settings.apiKey.isNotBlank(),
-            modelName = settings.modelName,
-            errorMessage = error,
-            editingMessage = editing,
-            showDeleteLastConfirm = deleteConfirm
+            isApiKeyConfigured = bundle.settings.apiKey.isNotBlank(),
+            modelName = bundle.settings.modelName,
+            replyStyle = bundle.settings.replyStyle,
+            autoVoiceEnabled = bundle.settings.autoVoiceEnabled,
+            errorMessage = modals[0] as String?,
+            editingMessage = modals[1] as ChatMessageEntity?,
+            showDeleteLastConfirm = modals[2] as Boolean,
+            showWallpaperSheet = modals[3] as Boolean
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = ChatUiState()
+    )
+
+    private data class ChatDataBundle(
+        val character: CharacterEntity?,
+        val messages: List<ChatMessageEntity>,
+        val cards: List<GachaCardEntity>,
+        val settings: AppSettings
     )
 
     fun onInputChange(text: String) {
@@ -98,6 +121,54 @@ class ChatViewModel(
 
     fun dismissError() {
         errorMessageFlow.value = null
+    }
+
+    fun toggleAutoVoice() {
+        val next = !uiState.value.autoVoiceEnabled
+        viewModelScope.launch {
+            repository.saveAutoVoiceEnabled(next)
+            _events.emit(
+                ChatEvent.ShowSnackbar(
+                    if (next) "Auto-Voice diaktifkan" else "Auto-Voice dimatikan"
+                )
+            )
+        }
+    }
+
+    fun setReplyStyle(style: ReplyStyle) {
+        viewModelScope.launch {
+            repository.saveReplyStyle(style)
+            _events.emit(ChatEvent.ShowSnackbar("Gaya balasan: ${style.label}"))
+        }
+    }
+
+    fun openWallpaperSheet() {
+        showWallpaperSheetFlow.value = true
+    }
+
+    fun dismissWallpaperSheet() {
+        showWallpaperSheetFlow.value = false
+    }
+
+    fun setWallpaperPath(path: String?) {
+        showWallpaperSheetFlow.value = false
+        viewModelScope.launch {
+            repository.updateCharacterWallpaper(characterId, path)
+            _events.emit(ChatEvent.ShowSnackbar("Wallpaper ruang chat diperbarui."))
+        }
+    }
+
+    fun pickWallpaperFromGallery(uri: Uri) {
+        showWallpaperSheetFlow.value = false
+        viewModelScope.launch {
+            val saved = repository.savePickedWallpaper(uri)
+            if (saved != null) {
+                repository.updateCharacterWallpaper(characterId, saved)
+                _events.emit(ChatEvent.ShowSnackbar("Wallpaper galeri berhasil dipasang."))
+            } else {
+                _events.emit(ChatEvent.ShowSnackbar("Gagal memuat gambar wallpaper dari galeri."))
+            }
+        }
     }
 
     fun sendMessage() {
@@ -111,9 +182,29 @@ class ChatViewModel(
         viewModelScope.launch {
             val result = repository.sendMessageAndGetReply(characterId, text)
             isTypingFlow.value = false
-            result.onFailure { err ->
-                errorMessageFlow.value = err.message ?: "Gagal mendapatkan balasan dari Gemini."
-            }
+            result.fold(
+                onSuccess = { outcome ->
+                    if (outcome.leveledUpTo != null) {
+                        _events.emit(
+                            ChatEvent.ShowSnackbar(
+                                "Tingkat Kedekatan naik ke Level ${outcome.leveledUpTo}! +${outcome.ticketsEarned} Tiket Gacha"
+                            )
+                        )
+                    }
+                    if (uiState.value.autoVoiceEnabled) {
+                        val latestModelMsg = repository.observeMessages(characterId).first()
+                            .lastOrNull { it.role == "model" }
+                        if (latestModelMsg != null) {
+                            _events.emit(
+                                ChatEvent.SpeakAutoReply(latestModelMsg.id, latestModelMsg.content)
+                            )
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    errorMessageFlow.value = err.message ?: "Gagal mendapatkan balasan dari Gemini."
+                }
+            )
         }
     }
 
@@ -125,9 +216,22 @@ class ChatViewModel(
         viewModelScope.launch {
             val result = repository.retryLastUserTurn(characterId)
             isTypingFlow.value = false
-            result.onFailure { err ->
-                errorMessageFlow.value = err.message ?: "Gagal mengirim ulang permintaan."
-            }
+            result.fold(
+                onSuccess = {
+                    if (uiState.value.autoVoiceEnabled) {
+                        val latestModelMsg = repository.observeMessages(characterId).first()
+                            .lastOrNull { it.role == "model" }
+                        if (latestModelMsg != null) {
+                            _events.emit(
+                                ChatEvent.SpeakAutoReply(latestModelMsg.id, latestModelMsg.content)
+                            )
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    errorMessageFlow.value = err.message ?: "Gagal mengirim ulang permintaan."
+                }
+            )
         }
     }
 
@@ -153,9 +257,22 @@ class ChatViewModel(
                 isTypingFlow.value = true
                 val result = repository.retryLastUserTurn(characterId)
                 isTypingFlow.value = false
-                result.onFailure { err ->
-                    errorMessageFlow.value = err.message ?: "Gagal meminta balasan baru."
-                }
+                result.fold(
+                    onSuccess = {
+                        if (uiState.value.autoVoiceEnabled) {
+                            val latestModelMsg = repository.observeMessages(characterId).first()
+                                .lastOrNull { it.role == "model" }
+                            if (latestModelMsg != null) {
+                                _events.emit(
+                                    ChatEvent.SpeakAutoReply(latestModelMsg.id, latestModelMsg.content)
+                                )
+                            }
+                        }
+                    },
+                    onFailure = { err ->
+                        errorMessageFlow.value = err.message ?: "Gagal meminta balasan baru."
+                    }
+                )
             }
         }
     }

@@ -23,6 +23,20 @@ interface CharacterDao {
     @Query("UPDATE characters SET updatedAt = :updatedAt WHERE id = :id")
     suspend fun touchCharacter(id: String, updatedAt: Long)
 
+    @Query("UPDATE characters SET wallpaperPath = :wallpaperPath, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateWallpaper(id: String, wallpaperPath: String?, updatedAt: Long)
+
+    @Query(
+        "UPDATE characters SET exp = :exp, level = :level, gachaTickets = :gachaTickets, updatedAt = :updatedAt WHERE id = :id"
+    )
+    suspend fun updateAffinityAndTickets(
+        id: String,
+        exp: Int,
+        level: Int,
+        gachaTickets: Int,
+        updatedAt: Long
+    )
+
     @Query("DELETE FROM characters WHERE id = :id")
     suspend fun deleteCharacterById(id: String)
 }
@@ -49,4 +63,16 @@ interface ChatMessageDao {
 
     @Query("DELETE FROM chat_messages WHERE characterId = :characterId")
     suspend fun deleteAllMessagesForCharacter(characterId: String)
+}
+
+@Dao
+interface GachaCardDao {
+    @Query("SELECT * FROM gacha_cards WHERE characterId = :characterId ORDER BY obtainedAt DESC")
+    fun getCardsForCharacter(characterId: String): Flow<List<GachaCardEntity>>
+
+    @Query("SELECT * FROM gacha_cards WHERE characterId = :characterId ORDER BY obtainedAt DESC")
+    suspend fun getCardsForCharacterOnce(characterId: String): List<GachaCardEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCard(card: GachaCardEntity)
 }
