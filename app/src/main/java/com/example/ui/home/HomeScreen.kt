@@ -37,9 +37,14 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,6 +70,8 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,6 +86,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -105,6 +114,13 @@ fun HomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingExportCharacter by remember { mutableStateOf<CharacterEntity?>(null) }
     var pendingDeleteCharacter by remember { mutableStateOf<CharacterEntity?>(null) }
+    var ageGateDismissedThisSession by remember { mutableStateOf(false) }
+    var showVipDialog by remember { mutableStateOf(false) }
+    var showOwnerPinDialog by remember { mutableStateOf(false) }
+    var ownerPinInput by remember { mutableStateOf("") }
+    var ownerPinError by remember { mutableStateOf<String?>(null) }
+    var logoTapCount by remember { mutableIntStateOf(0) }
+    var lastLogoTapMs by remember { mutableLongStateOf(0L) }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -130,6 +146,12 @@ fun HomeScreen(
                 is HomeEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
                 is HomeEvent.LaunchShareJson -> onShareJsonUri(event.uri, event.characterName)
                 is HomeEvent.OpenCharacterChat -> onOpenChat(event.characterId)
+                is HomeEvent.OwnerVipActivated -> {
+                    showOwnerPinDialog = false
+                    showVipDialog = false
+                    ownerPinInput = ""
+                    ownerPinError = null
+                }
             }
         }
     }
@@ -195,12 +217,43 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "VelvetChat",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "VelvetChat",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        val now = System.currentTimeMillis()
+                                        logoTapCount = if (now - lastLogoTapMs <= 3500L) {
+                                            logoTapCount + 1
+                                        } else {
+                                            1
+                                        }
+                                        lastLogoTapMs = now
+                                        if (logoTapCount >= 5) {
+                                            logoTapCount = 0
+                                            ownerPinInput = ""
+                                            ownerPinError = null
+                                            showOwnerPinDialog = true
+                                        }
+                                    }
+                                    .testTag("velvetchat_logo_title")
+                            )
+
+                            VipStatusBadgePill(
+                                isVipUnlocked = uiState.isVipUnlocked,
+                                isOwnerBypass = uiState.isOwnerBypass,
+                                onClick = { showVipDialog = true }
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
                         ApiKeyStatusPill(
                             isConfigured = uiState.isApiKeyConfigured,
                             modelName = uiState.modelName,
@@ -397,6 +450,230 @@ fun HomeScreen(
                 }
             }
         )
+    }
+
+    // First-Launch 18+ Age Verification Gate
+    if (!uiState.isLoading && !uiState.ageVerified18Plus && !ageGateDismissedThisSession) {
+        AlertDialog(
+            onDismissRequest = { ageGateDismissedThisSession = true },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.VerifiedUser,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(32.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = "Verifikasi Usia 18+",
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "VelvetChat menghadirkan simulasi percakapan AI dan roleplay interaktif yang dapat memuat tema romansa dewasa (18+).",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Konfirmasi apakah Anda sudah berusia 18 tahun ke atas untuk membuka akses penuh.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.confirmAge18Plus()
+                        ageGateDismissedThisSession = true
+                    },
+                    modifier = Modifier.testTag("confirm_age_18_button")
+                ) {
+                    Text("Saya 18+ & Setuju")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { ageGateDismissedThisSession = true },
+                    modifier = Modifier.testTag("dismiss_age_18_button")
+                ) {
+                    Text("Mode Aman")
+                }
+            }
+        )
+    }
+
+    // VIP Status Dialog
+    if (showVipDialog) {
+        AlertDialog(
+            onDismissRequest = { showVipDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WorkspacePremium,
+                    contentDescription = null,
+                    tint = if (uiState.isVipUnlocked) Color(0xFFFBBF24) else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(34.dp)
+                )
+            },
+            title = {
+                Text(
+                    text = if (uiState.isVipUnlocked) {
+                        if (uiState.isOwnerBypass) "VIP Permanen (Owner)" else "Status VIP Aktif"
+                    } else {
+                        "Keanggotaan VelvetChat VIP"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (uiState.isVipUnlocked) {
+                        Surface(
+                            color = Color(0x26FBBF24),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0x66FBBF24)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Aktif Permanen • Mode 18+ Tanpa Batas & Semua Fitur Terbuka Gratis",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFFDE68A),
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Pengguna standar sudah dapat menikmati HP Pribadi Karakter, Suara Custom, dan Gacha Kartu secara gratis.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Keuntungan VIP Permanen:\n• Badge Emas VIP Eksklusif\n• Mode Dewasa (18+) tanpa batas\n• Akses penuh semua tema roleplay",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { showVipDialog = false }) {
+                    Text("Tutup")
+                }
+            }
+        )
+    }
+
+    // Secret Owner PIN Dialog (5x tap on VelvetChat title)
+    if (showOwnerPinDialog) {
+        AlertDialog(
+            onDismissRequest = { showOwnerPinDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WorkspacePremium,
+                    contentDescription = null,
+                    tint = Color(0xFFFBBF24),
+                    modifier = Modifier.size(30.dp)
+                )
+            },
+            title = {
+                Text("Jalur Pintas Owner", style = MaterialTheme.typography.titleLarge)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Masukkan PIN rahasia pembuat aplikasi untuk membuka VIP Permanen & Mode 18+ tanpa batas secara gratis.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = ownerPinInput,
+                        onValueChange = {
+                            ownerPinInput = it
+                            ownerPinError = null
+                        },
+                        label = { Text("PIN Owner") },
+                        placeholder = { Text("••••") },
+                        singleLine = true,
+                        isError = ownerPinError != null,
+                        supportingText = ownerPinError?.let { err -> { Text(err) } },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("owner_pin_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val ok = viewModel.verifyOwnerPin(ownerPinInput)
+                        if (!ok) {
+                            ownerPinError = "PIN salah. Coba lagi."
+                        }
+                    },
+                    modifier = Modifier.testTag("owner_pin_confirm_button")
+                ) {
+                    Text("Buka VIP")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOwnerPinDialog = false }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun VipStatusBadgePill(
+    isVipUnlocked: Boolean,
+    isOwnerBypass: Boolean,
+    onClick: () -> Unit
+) {
+    val bgColor = if (isVipUnlocked) Color(0x33FBBF24) else MaterialTheme.colorScheme.surfaceContainerHigh
+    val borderColor = if (isVipUnlocked) Color(0xAAFBbf24) else MaterialTheme.colorScheme.outline
+    val contentColor = if (isVipUnlocked) Color(0xFFFDE68A) else MaterialTheme.colorScheme.onSurfaceVariant
+    val label = when {
+        isVipUnlocked && isOwnerBypass -> "VIP OWNER"
+        isVipUnlocked -> "VIP"
+        else -> "FREE"
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.testTag("home_vip_badge_pill")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WorkspacePremium,
+                contentDescription = "Status VIP",
+                tint = if (isVipUnlocked) Color(0xFFFBBF24) else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(13.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = contentColor
+            )
+        }
     }
 }
 

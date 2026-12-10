@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 data class GachaUiState(
     val character: CharacterEntity? = null,
     val cards: List<GachaCardEntity> = emptyList(),
+    val poolCardCount: Int = 0,
     val isPulling: Boolean = false,
     val newlyPulledCard: GachaCardEntity? = null,
     val errorMessage: String? = null
@@ -35,16 +36,30 @@ class GachaViewModel(
     private val _events = MutableSharedFlow<String>()
     val events = _events.asSharedFlow()
 
-    val uiState: StateFlow<GachaUiState> = combine(
+    private val characterDataFlow = combine(
         repository.observeCharacter(characterId),
         repository.observeGachaCards(characterId),
+        repository.observeGachaPool(characterId)
+    ) { character, cards, poolCards ->
+        Triple(character, cards, poolCards.size)
+    }
+
+    private val pullStageFlow = combine(
         isPullingFlow,
         newlyPulledCardFlow,
         errorFlow
-    ) { character, cards, isPulling, pulledCard, error ->
+    ) { isPulling, pulledCard, error ->
+        Triple(isPulling, pulledCard, error)
+    }
+
+    val uiState: StateFlow<GachaUiState> = combine(
+        characterDataFlow,
+        pullStageFlow
+    ) { (character, cards, poolCount), (isPulling, pulledCard, error) ->
         GachaUiState(
             character = character,
             cards = cards,
+            poolCardCount = poolCount,
             isPulling = isPulling,
             newlyPulledCard = pulledCard,
             errorMessage = error

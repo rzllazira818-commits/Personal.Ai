@@ -45,12 +45,17 @@ data class AppSettings(
     val modelName: String = DEFAULT_MODEL,
     val temperature: Float = DEFAULT_TEMPERATURE,
     val replyStyle: ReplyStyle = ReplyStyle.SHORT,
-    val autoVoiceEnabled: Boolean = false
+    val autoVoiceEnabled: Boolean = false,
+    val ageVerified18Plus: Boolean = false,
+    val adultModeEnabled: Boolean = false,
+    val isVipUnlocked: Boolean = false,
+    val isOwnerBypass: Boolean = false
 ) {
     companion object {
         const val MODEL_FLASH_LITE = "gemini-3.5-flash-lite"
         const val DEFAULT_MODEL = MODEL_FLASH_LITE
         const val DEFAULT_TEMPERATURE = 0.8f
+        const val OWNER_SECRET_PIN = "1101"
         val AVAILABLE_MODELS = listOf(MODEL_FLASH_LITE)
     }
 }
@@ -61,6 +66,10 @@ class SettingsDataStore(private val context: Context) {
     private val keyTemperature = floatPreferencesKey("gemini_temperature")
     private val keyReplyStyle = stringPreferencesKey("reply_style")
     private val keyAutoVoice = booleanPreferencesKey("auto_voice_enabled")
+    private val keyAgeVerified = booleanPreferencesKey("age_verified_18_plus")
+    private val keyAdultMode = booleanPreferencesKey("adult_mode_enabled")
+    private val keyVipUnlocked = booleanPreferencesKey("vip_unlocked")
+    private val keyOwnerBypass = booleanPreferencesKey("owner_bypass")
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val storedModel = prefs[keyModelName]
@@ -74,7 +83,11 @@ class SettingsDataStore(private val context: Context) {
             modelName = validModel,
             temperature = prefs[keyTemperature] ?: AppSettings.DEFAULT_TEMPERATURE,
             replyStyle = ReplyStyle.fromStored(prefs[keyReplyStyle]),
-            autoVoiceEnabled = prefs[keyAutoVoice] ?: false
+            autoVoiceEnabled = prefs[keyAutoVoice] ?: false,
+            ageVerified18Plus = prefs[keyAgeVerified] ?: false,
+            adultModeEnabled = prefs[keyAdultMode] ?: false,
+            isVipUnlocked = prefs[keyVipUnlocked] ?: false,
+            isOwnerBypass = prefs[keyOwnerBypass] ?: false
         )
     }
 
@@ -112,6 +125,30 @@ class SettingsDataStore(private val context: Context) {
     suspend fun saveAutoVoiceEnabled(enabled: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[keyAutoVoice] = enabled
+        }
+    }
+
+    suspend fun setAgeVerified18Plus(verified: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[keyAgeVerified] = verified
+        }
+    }
+
+    suspend fun setAdultModeEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[keyAdultMode] = enabled
+            if (enabled) {
+                prefs[keyAgeVerified] = true
+            }
+        }
+    }
+
+    suspend fun activateOwnerVipPermanent() {
+        context.settingsDataStore.edit { prefs ->
+            prefs[keyVipUnlocked] = true
+            prefs[keyOwnerBypass] = true
+            prefs[keyAgeVerified] = true
+            prefs[keyAdultMode] = true
         }
     }
 

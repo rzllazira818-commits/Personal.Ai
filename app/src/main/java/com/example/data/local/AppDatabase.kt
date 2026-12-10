@@ -8,14 +8,20 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [CharacterEntity::class, ChatMessageEntity::class, GachaCardEntity::class],
-    version = 2,
+    entities = [
+        CharacterEntity::class,
+        ChatMessageEntity::class,
+        GachaCardEntity::class,
+        GachaPoolCardEntity::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun characterDao(): CharacterDao
     abstract fun chatMessageDao(): ChatMessageDao
     abstract fun gachaCardDao(): GachaCardDao
+    abstract fun gachaPoolCardDao(): GachaPoolCardDao
 
     companion object {
         @Volatile
@@ -47,6 +53,39 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE characters ADD COLUMN voicePreset TEXT NOT NULL DEFAULT 'MANJA_LEMBUT'"
+                )
+                db.execSQL(
+                    "ALTER TABLE characters ADD COLUMN voicePitch REAL NOT NULL DEFAULT 1.18"
+                )
+                db.execSQL(
+                    "ALTER TABLE characters ADD COLUMN voiceSpeed REAL NOT NULL DEFAULT 0.92"
+                )
+                db.execSQL(
+                    "ALTER TABLE characters ADD COLUMN voiceStyleDescription TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS gacha_pool_cards (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        characterId TEXT NOT NULL,
+                        imagePath TEXT NOT NULL,
+                        rarity TEXT NOT NULL DEFAULT 'R',
+                        title TEXT NOT NULL DEFAULT 'Kartu Eksklusif',
+                        createdAt INTEGER NOT NULL,
+                        FOREIGN KEY(characterId) REFERENCES characters(id) ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_gacha_pool_cards_characterId ON gacha_pool_cards(characterId)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -54,7 +93,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "persona_ai_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

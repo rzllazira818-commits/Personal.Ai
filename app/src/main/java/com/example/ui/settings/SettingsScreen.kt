@@ -29,8 +29,11 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,9 +52,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -69,6 +77,7 @@ fun SettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val hasSavedKey = uiState.savedApiKey.isNotBlank()
+    var showAdultConfirmDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -602,6 +611,91 @@ fun SettingsScreen(
                     }
                 }
 
+                // VIP Status & 18+ Adult Mode Card
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (uiState.isVipUnlocked) Color(0x80FBBF24) else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = if (uiState.isVipUnlocked) Color(0xFFFBBF24) else MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Status VIP & Mode Dewasa",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (uiState.isVipUnlocked) Color(0x33FBBF24) else MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = when {
+                                        uiState.isVipUnlocked && uiState.isOwnerBypass -> "VIP OWNER"
+                                        uiState.isVipUnlocked -> "VIP PERMANEN"
+                                        else -> "STANDAR"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (uiState.isVipUnlocked) Color(0xFFFDE68A) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Mode Dewasa (18+)",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = if (uiState.isVipUnlocked) {
+                                        "Terbuka tanpa batas dengan akses VIP Permanen."
+                                    } else {
+                                        "Aktifkan dialog roleplay romansa dewasa (khusus 18+)."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Switch(
+                                checked = uiState.adultModeEnabled,
+                                onCheckedChange = { wantEnable ->
+                                    if (wantEnable && !uiState.ageVerified18Plus) {
+                                        showAdultConfirmDialog = true
+                                    } else {
+                                        viewModel.onAdultModeToggled(wantEnable)
+                                    }
+                                },
+                                modifier = Modifier.testTag("settings_adult_mode_switch")
+                            )
+                        }
+                    }
+                }
+
                 // Offline Privacy Info Card
                 Surface(
                     shape = MaterialTheme.shapes.large,
@@ -637,5 +731,46 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
+    }
+
+    if (showAdultConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showAdultConfirmDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.VerifiedUser,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(30.dp)
+                )
+            },
+            title = {
+                Text("Konfirmasi Usia 18+", style = MaterialTheme.typography.titleLarge)
+            },
+            text = {
+                Text(
+                    text = "Mode Dewasa hanya diperuntukkan bagi pengguna berusia 18 tahun ke atas. Pastikan Anda memenuhi batas usia sebelum mengaktifkannya.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.onAdultModeToggled(true)
+                        showAdultConfirmDialog = false
+                    },
+                    modifier = Modifier.testTag("settings_confirm_adult_18_button")
+                ) {
+                    Text("Saya 18+, Aktifkan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAdultConfirmDialog = false }) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 }

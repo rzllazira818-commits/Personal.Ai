@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
@@ -121,6 +122,7 @@ fun ChatScreen(
     viewModel: ChatViewModel,
     onNavigateBack: () -> Unit,
     onOpenProfile: (String) -> Unit,
+    onOpenPhone: (String) -> Unit,
     onEditCharacter: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onShareJsonUri: (android.net.Uri, String) -> Unit,
@@ -162,7 +164,12 @@ fun ChatScreen(
             when (event) {
                 is ChatEvent.ShowSnackbar -> snackbarHostState.showSnackbar(event.message)
                 is ChatEvent.LaunchShareJson -> onShareJsonUri(event.uri, event.characterName)
-                is ChatEvent.SpeakAutoReply -> voiceManager.speakDialogue(event.messageId, event.content)
+                is ChatEvent.SpeakAutoReply -> voiceManager.speakDialogue(
+                    messageId = event.messageId,
+                    rawContent = event.content,
+                    pitch = event.pitch,
+                    speed = event.speed
+                )
             }
         }
     }
@@ -291,6 +298,19 @@ fun ChatScreen(
                         }
                     },
                     actions = {
+                        if (character != null) {
+                            IconButton(
+                                onClick = { onOpenPhone(character.id) },
+                                modifier = Modifier.testTag("open_character_phone_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Smartphone,
+                                    contentDescription = "Buka HP pribadi ${character.name}",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+
                         IconButton(
                             onClick = viewModel::toggleAutoVoice,
                             modifier = Modifier.testTag("chat_auto_voice_toggle")
@@ -570,7 +590,12 @@ fun ChatScreen(
                                     accentColor = accentColor,
                                     isSpeakingThis = speakingMessageId == message.id,
                                     onToggleSpeak = {
-                                        voiceManager.toggleSpeak(message.id, message.content)
+                                        voiceManager.toggleSpeak(
+                                            messageId = message.id,
+                                            rawContent = message.content,
+                                            pitch = character?.voicePitch ?: 1.0f,
+                                            speed = character?.voiceSpeed ?: 1.0f
+                                        )
                                     },
                                     showLastMessageActions = isLast && !uiState.isTyping,
                                     onEditLastMessage = viewModel::requestEditLastMessage,

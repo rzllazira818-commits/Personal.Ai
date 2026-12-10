@@ -12,6 +12,9 @@ import com.example.data.local.ChatMessageDao
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.GachaCardDao
 import com.example.data.local.GachaCardEntity
+import com.example.data.local.GachaPoolCardDao
+import com.example.data.local.GachaPoolCardEntity
+import com.example.data.local.VoicePreset
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.ReplyStyle
 import com.example.data.preferences.SettingsDataStore
@@ -42,6 +45,7 @@ class PersonaRepository(
     private val characterDao: CharacterDao,
     private val chatMessageDao: ChatMessageDao,
     private val gachaCardDao: GachaCardDao,
+    private val gachaPoolCardDao: GachaPoolCardDao,
     private val settingsDataStore: SettingsDataStore,
     private val geminiApiService: GeminiApiService,
     private val avatarStorageHelper: AvatarStorageHelper
@@ -75,6 +79,12 @@ class PersonaRepository(
     fun observeGachaCards(characterId: String): Flow<List<GachaCardEntity>> =
         gachaCardDao.getCardsForCharacter(characterId)
 
+    fun observeGachaPool(characterId: String): Flow<List<GachaPoolCardEntity>> =
+        gachaPoolCardDao.getPoolForCharacter(characterId)
+
+    suspend fun getGachaPoolOnce(characterId: String): List<GachaPoolCardEntity> =
+        gachaPoolCardDao.getPoolForCharacterOnce(characterId)
+
     suspend fun getCharacterOnce(characterId: String): CharacterEntity? =
         characterDao.getCharacterByIdOnce(characterId)
 
@@ -83,6 +93,9 @@ class PersonaRepository(
 
     suspend fun savePickedWallpaper(uri: Uri): String? =
         avatarStorageHelper.saveWallpaperFromUri(uri)
+
+    suspend fun saveGachaPoolCardFromUri(uri: Uri): String? =
+        avatarStorageHelper.saveGachaPoolCardFromUri(uri)
 
     suspend fun updateCharacterWallpaper(characterId: String, wallpaperPath: String?) {
         characterDao.updateWallpaper(
@@ -115,7 +128,12 @@ class PersonaRepository(
         wallpaperPath: String? = null,
         accentColorHex: Long,
         greeting: String,
-        systemPrompt: String
+        systemPrompt: String,
+        voicePreset: String = VoicePreset.MANJA_LEMBUT.name,
+        voicePitch: Float = VoicePreset.MANJA_LEMBUT.defaultPitch,
+        voiceSpeed: Float = VoicePreset.MANJA_LEMBUT.defaultSpeed,
+        voiceStyleDescription: String = "",
+        gachaPoolCards: List<GachaPoolCardEntity>? = null
     ): String {
         val now = System.currentTimeMillis()
         val existing = existingId?.let { characterDao.getCharacterByIdOnce(it) }
@@ -137,6 +155,10 @@ class PersonaRepository(
             accentColorHex = accentColorHex,
             greeting = greeting.trim(),
             systemPrompt = systemPrompt.trim(),
+            voicePreset = voicePreset,
+            voicePitch = voicePitch.coerceIn(0.6f, 1.5f),
+            voiceSpeed = voiceSpeed.coerceIn(0.65f, 1.45f),
+            voiceStyleDescription = voiceStyleDescription.trim(),
             exp = existing?.exp ?: 0,
             level = existing?.level ?: 1,
             gachaTickets = existing?.gachaTickets ?: 3,
@@ -144,6 +166,21 @@ class PersonaRepository(
             updatedAt = now
         )
         characterDao.upsertCharacter(entity)
+
+        if (gachaPoolCards != null) {
+            val previousPool = gachaPoolCardDao.getPoolForCharacterOnce(characterId)
+            val newPaths = gachaPoolCards.map { it.imagePath }.toSet()
+            previousPool.filter { it.imagePath !in newPaths }.forEach { removed ->
+                avatarStorageHelper.deleteManagedFile(removed.imagePath)
+            }
+            gachaPoolCardDao.deletePoolForCharacter(characterId)
+            if (gachaPoolCards.isNotEmpty()) {
+                val boundCards = gachaPoolCards.map { card ->
+                    card.copy(characterId = characterId)
+                }
+                gachaPoolCardDao.insertPoolCards(boundCards)
+            }
+        }
 
         val currentMessages = chatMessageDao.getMessagesForCharacterOnce(characterId)
         if (currentMessages.isEmpty() && entity.greeting.isNotBlank()) {
@@ -171,9 +208,11 @@ class PersonaRepository(
     suspend fun deleteCharacter(characterId: String) {
         val existing = characterDao.getCharacterByIdOnce(characterId)
         val cards = gachaCardDao.getCardsForCharacterOnce(characterId)
+        val poolCards = gachaPoolCardDao.getPoolForCharacterOnce(characterId)
         avatarStorageHelper.deleteManagedFile(existing?.avatarPath)
         avatarStorageHelper.deleteManagedFile(existing?.wallpaperPath)
         cards.forEach { avatarStorageHelper.deleteManagedFile(it.imagePath) }
+        poolCards.forEach { avatarStorageHelper.deleteManagedFile(it.imagePath) }
         characterDao.deleteCharacterById(characterId)
     }
 
@@ -210,7 +249,10 @@ class PersonaRepository(
             systemPrompt = character.systemPrompt,
             messages = history,
             temperature = settings.temperature,
-            replyStyle = settings.replyStyle
+            replyStyle = settings.replyStyle,
+            voicePreset = VoicePreset.fromStored(character.voicePreset),
+            voiceStyleDescription = character.voiceStyleDescription,
+            adultModeEnabled = settings.adultModeEnabled
         )
 
         return replyResult.fold(
@@ -273,7 +315,10 @@ class PersonaRepository(
             systemPrompt = character.systemPrompt,
             messages = history,
             temperature = settings.temperature,
-            replyStyle = settings.replyStyle
+            replyStyle = settings.replyStyle,
+            voicePreset = VoicePreset.fromStored(character.voicePreset),
+            voiceStyleDescription = character.voiceStyleDescription,
+            adultModeEnabled = settings.adultModeEnabled
         )
 
         return replyResult.fold(
@@ -299,6 +344,16 @@ class PersonaRepository(
         val character = characterDao.getCharacterByIdOnce(characterId)
             ?: return Result.failure(IllegalStateException("Karakter tidak ditemukan."))
 
+        val poolCards = gachaPoolCardDao.getPoolForCharacterOnce(characterId)
+        if (poolCards.size < AffinityTier.MIN_GACHA_POOL_SIZE) {
+            return Result.failure(
+                IllegalStateException(
+                    "Minimal ${AffinityTier.MIN_GACHA_POOL_SIZE} gambar kartu eksklusif diperlukan agar Gacha aktif " +
+                        "(saat ini baru ${poolCards.size}/${AffinityTier.MIN_GACHA_POOL_SIZE}). Tambahkan di Edit Karakter."
+                )
+            )
+        }
+
         if (character.gachaTickets <= 0) {
             return Result.failure(
                 IllegalStateException("Tiket Gacha habis. Kirim pesan di chat untuk menaikkan level dan mendapat tiket baru!")
@@ -315,43 +370,30 @@ class PersonaRepository(
         )
 
         val roll = Random.nextInt(100)
-        val rarity = when {
+        val rolledRarity = when {
             roll < 8 -> "SSR"
             roll < 35 -> "SR"
             else -> "R"
         }
 
-        val (title, sceneDesc, flavor) = pickCardMetadata(character.name, rarity)
-        val settings = settingsDataStore.getSettingsOnce()
+        val matchingPool = poolCards.filter { it.rarity == rolledRarity }
+        val chosenPoolCard = (matchingPool.ifEmpty { poolCards }).random()
+        val effectiveRarity = chosenPoolCard.rarity.takeIf { it in setOf("R", "SR", "SSR") } ?: rolledRarity
+        val (defaultTitle, _, flavor) = pickCardMetadata(character.name, effectiveRarity)
+        val cardTitle = chosenPoolCard.title.takeIf {
+            it.isNotBlank() && it != "Kartu Eksklusif"
+        } ?: defaultTitle
 
-        var savedCardImage: String? = null
-        if (settings.apiKey.isNotBlank()) {
-            val promptDesc = "${character.name}, ${character.systemPrompt.take(180)}. Scene: $sceneDesc"
-            val style = when (rarity) {
-                "SSR" -> "Semi-Realistis"
-                "SR" -> "Anime Ilustrasi"
-                else -> "Anime Ilustrasi"
-            }
-            val aiImg = geminiApiService.generatePortraitImage(
-                apiKey = settings.apiKey,
-                description = promptDesc,
-                styleLabel = style
-            ).getOrNull()
-
-            if (!aiImg.isNullOrBlank()) {
-                savedCardImage = avatarStorageHelper.saveGachaCardImageBase64(aiImg)
-            }
-        }
-
-        val finalImagePath = savedCardImage ?: character.avatarPath ?: character.wallpaperPath
+        val copiedPath = avatarStorageHelper.copyPoolCardToUnlockedCollection(chosenPoolCard.imagePath)
+            ?: chosenPoolCard.imagePath
 
         val card = GachaCardEntity(
             id = UUID.randomUUID().toString(),
             characterId = characterId,
-            title = title,
-            rarity = rarity,
+            title = cardTitle,
+            rarity = effectiveRarity,
             description = flavor,
-            imagePath = finalImagePath,
+            imagePath = copiedPath,
             obtainedAt = System.currentTimeMillis()
         )
         gachaCardDao.insertCard(card)
@@ -447,6 +489,15 @@ class PersonaRepository(
     suspend fun saveAutoVoiceEnabled(enabled: Boolean) =
         settingsDataStore.saveAutoVoiceEnabled(enabled)
 
+    suspend fun setAgeVerified18Plus(verified: Boolean) =
+        settingsDataStore.setAgeVerified18Plus(verified)
+
+    suspend fun setAdultModeEnabled(enabled: Boolean) =
+        settingsDataStore.setAdultModeEnabled(enabled)
+
+    suspend fun activateOwnerVipPermanent() =
+        settingsDataStore.activateOwnerVipPermanent()
+
     suspend fun testApiKey(apiKey: String, modelName: String): Result<String> {
         return geminiApiService.verifyApiKey(
             apiKey = apiKey,
@@ -515,7 +566,11 @@ class PersonaRepository(
                 wallpaperPath = savedAvatarPath,
                 accentColorHex = payload.accentColorHex,
                 greeting = payload.greeting,
-                systemPrompt = payload.systemPrompt
+                systemPrompt = payload.systemPrompt,
+                voicePreset = payload.voicePreset,
+                voicePitch = payload.voicePitch,
+                voiceSpeed = payload.voiceSpeed,
+                voiceStyleDescription = payload.voiceStyleDescription
             )
         }
     }

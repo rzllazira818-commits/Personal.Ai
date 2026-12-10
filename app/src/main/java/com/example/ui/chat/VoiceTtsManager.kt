@@ -42,23 +42,56 @@ class VoiceTtsManager(context: Context) {
         }
     }
 
-    fun toggleSpeak(messageId: Long, rawContent: String) {
+    fun toggleSpeak(
+        messageId: Long,
+        rawContent: String,
+        pitch: Float = 1.0f,
+        speed: Float = 1.0f
+    ) {
         if (_speakingMessageId.value == messageId) {
             stop()
             return
         }
-        speakDialogue(messageId, rawContent)
+        speakDialogue(messageId, rawContent, pitch, speed)
     }
 
-    fun speakDialogue(messageId: Long, rawContent: String) {
+    fun speakDialogue(
+        messageId: Long,
+        rawContent: String,
+        pitch: Float = 1.0f,
+        speed: Float = 1.0f
+    ) {
         val dialogue = ChatTextFormatter.extractDialogueOnlyForVoice(rawContent)
         if (dialogue.isBlank() || !isReady) return
         _speakingMessageId.value = messageId
+        tts?.setPitch(pitch.coerceIn(0.5f, 1.8f))
+        tts?.setSpeechRate(speed.coerceIn(0.5f, 1.6f))
         tts?.speak(
             dialogue,
             TextToSpeech.QUEUE_FLUSH,
             null,
             "velvet_msg_$messageId"
+        )
+    }
+
+    fun previewVoice(
+        pitch: Float,
+        speed: Float,
+        sampleText: String = "Halo, senang bisa mengobrol denganmu malam ini."
+    ) {
+        if (!isReady) return
+        if (_speakingMessageId.value == PREVIEW_UTTERANCE_ID) {
+            stop()
+            return
+        }
+        _speakingMessageId.value = PREVIEW_UTTERANCE_ID
+        tts?.setPitch(pitch.coerceIn(0.5f, 1.8f))
+        tts?.setSpeechRate(speed.coerceIn(0.5f, 1.6f))
+        tts?.speak(
+            sampleText,
+            TextToSpeech.QUEUE_FLUSH,
+            null,
+            "velvet_preview"
         )
     }
 
@@ -73,5 +106,9 @@ class VoiceTtsManager(context: Context) {
         tts?.shutdown()
         tts = null
         isReady = false
+    }
+
+    companion object {
+        const val PREVIEW_UTTERANCE_ID = -999L
     }
 }

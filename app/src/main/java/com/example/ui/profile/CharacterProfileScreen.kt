@@ -358,8 +358,10 @@ fun CharacterProfileScreen(
                             Text("Tingkat Kedekatan", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
 
+                        val gachaUnlocked = uiState.gachaPoolCount >= AffinityTier.MIN_GACHA_POOL_SIZE
                         Button(
                             onClick = { onOpenGacha(character.id) },
+                            enabled = gachaUnlocked,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.secondary,
@@ -377,9 +379,30 @@ fun CharacterProfileScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Gacha (${character.gachaTickets})",
+                                text = if (gachaUnlocked) {
+                                    "Gacha (${character.gachaTickets})"
+                                } else {
+                                    "Gacha (${uiState.gachaPoolCount}/5)"
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (uiState.gachaPoolCount < AffinityTier.MIN_GACHA_POOL_SIZE) {
+                        Surface(
+                            onClick = { onEditCharacter(character.id) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Tambahkan minimal ${AffinityTier.MIN_GACHA_POOL_SIZE} gambar kartu eksklusif di Edit Karakter untuk mengaktifkan Gacha (${uiState.gachaPoolCount}/${AffinityTier.MIN_GACHA_POOL_SIZE}).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                             )
                         }
                     }

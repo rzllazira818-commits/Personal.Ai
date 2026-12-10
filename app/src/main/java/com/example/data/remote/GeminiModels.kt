@@ -32,7 +32,8 @@ data class GeminiInlineData(
 data class GeminiGenerationConfig(
     @Json(name = "temperature") val temperature: Float? = null,
     @Json(name = "responseModalities") val responseModalities: List<String>? = null,
-    @Json(name = "imageConfig") val imageConfig: GeminiImageConfig? = null
+    @Json(name = "imageConfig") val imageConfig: GeminiImageConfig? = null,
+    @Json(name = "responseMimeType") val responseMimeType: String? = null
 )
 
 @JsonClass(generateAdapter = true)

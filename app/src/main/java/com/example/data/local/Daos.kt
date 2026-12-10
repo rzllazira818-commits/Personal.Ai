@@ -76,3 +76,18 @@ interface GachaCardDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCard(card: GachaCardEntity)
 }
+
+@Dao
+interface GachaPoolCardDao {
+    @Query("SELECT * FROM gacha_pool_cards WHERE characterId = :characterId ORDER BY createdAt ASC")
+    fun getPoolForCharacter(characterId: String): Flow<List<GachaPoolCardEntity>>
+
+    @Query("SELECT * FROM gacha_pool_cards WHERE characterId = :characterId ORDER BY createdAt ASC")
+    suspend fun getPoolForCharacterOnce(characterId: String): List<GachaPoolCardEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPoolCards(cards: List<GachaPoolCardEntity>)
+
+    @Query("DELETE FROM gacha_pool_cards WHERE characterId = :characterId")
+    suspend fun deletePoolForCharacter(characterId: String)
+}

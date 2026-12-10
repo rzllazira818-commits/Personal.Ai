@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.preferences.AppSettings
 import com.example.data.repository.CharacterSummary
 import com.example.data.repository.PersonaRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -19,7 +20,11 @@ data class HomeUiState(
     val characters: List<CharacterSummary> = emptyList(),
     val searchQuery: String = "",
     val isApiKeyConfigured: Boolean = false,
-    val modelName: String = com.example.data.preferences.AppSettings.DEFAULT_MODEL,
+    val modelName: String = AppSettings.DEFAULT_MODEL,
+    val ageVerified18Plus: Boolean = false,
+    val adultModeEnabled: Boolean = false,
+    val isVipUnlocked: Boolean = false,
+    val isOwnerBypass: Boolean = false,
     val isLoading: Boolean = true
 )
 
@@ -27,6 +32,7 @@ sealed interface HomeEvent {
     data class ShowMessage(val message: String) : HomeEvent
     data class LaunchShareJson(val uri: Uri, val characterName: String) : HomeEvent
     data class OpenCharacterChat(val characterId: String) : HomeEvent
+    data object OwnerVipActivated : HomeEvent
 }
 
 class HomeViewModel(
@@ -56,6 +62,10 @@ class HomeViewModel(
             searchQuery = query,
             isApiKeyConfigured = settings.apiKey.isNotBlank(),
             modelName = settings.modelName,
+            ageVerified18Plus = settings.ageVerified18Plus,
+            adultModeEnabled = settings.adultModeEnabled,
+            isVipUnlocked = settings.isVipUnlocked,
+            isOwnerBypass = settings.isOwnerBypass,
             isLoading = false
         )
     }.stateIn(
@@ -66,6 +76,35 @@ class HomeViewModel(
 
     fun onSearchQueryChange(query: String) {
         searchQueryFlow.value = query
+    }
+
+    fun confirmAge18Plus() {
+        viewModelScope.launch {
+            repository.setAgeVerified18Plus(true)
+            _events.emit(HomeEvent.ShowMessage("Verifikasi usia 18+ berhasil disimpan."))
+        }
+    }
+
+    fun enableAdultMode18Plus() {
+        viewModelScope.launch {
+            repository.setAdultModeEnabled(true)
+            _events.emit(HomeEvent.ShowMessage("Mode Dewasa (18+) diaktifkan."))
+        }
+    }
+
+    fun verifyOwnerPin(pin: String): Boolean {
+        return if (pin.trim() == AppSettings.OWNER_SECRET_PIN) {
+            viewModelScope.launch {
+                repository.activateOwnerVipPermanent()
+                _events.emit(HomeEvent.OwnerVipActivated)
+                _events.emit(
+                    HomeEvent.ShowMessage("Akses Owner dibuka! VIP Permanen & Mode 18+ tanpa batas aktif gratis.")
+                )
+            }
+            true
+        } else {
+            false
+        }
     }
 
     fun deleteCharacter(characterId: String, characterName: String) {

@@ -3,6 +3,7 @@ package com.example.ui.editor
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,8 +11,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,16 +29,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -51,6 +57,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,16 +66,30 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.data.local.AffinityTier
+import com.example.data.local.GachaPoolCardEntity
+import com.example.data.local.VoicePreset
+import com.example.ui.chat.VoiceTtsManager
 import com.example.ui.components.CharacterAvatar
 import com.example.ui.theme.CharacterAccentOptions
+import java.io.File
+import java.util.Locale
 
 private data class PersonaTemplate(
     val label: String,
@@ -103,12 +125,28 @@ fun CharacterEditorScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isEditing = uiState.existingId != null
+    val context = LocalContext.current
+    val voiceManager = remember(context) { VoiceTtsManager(context) }
+    val speakingId by voiceManager.speakingMessageId.collectAsStateWithLifecycle()
+    val isPreviewPlaying = speakingId == VoiceTtsManager.PREVIEW_UTTERANCE_ID
+
+    DisposableEffect(voiceManager) {
+        onDispose { voiceManager.release() }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             viewModel.onAvatarPicked(uri)
+        }
+    }
+
+    val poolCardPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.onPoolCardsPicked(uris)
         }
     }
 
@@ -418,6 +456,40 @@ fun CharacterEditorScreen(
                         .testTag("character_prompt_input")
                 )
 
+                // Custom Voice & Speech Style Section
+                VoiceCustomizationCard(
+                    selectedPreset = uiState.voicePreset,
+                    pitch = uiState.voicePitch,
+                    speed = uiState.voiceSpeed,
+                    styleDescription = uiState.voiceStyleDescription,
+                    isPreviewPlaying = isPreviewPlaying,
+                    onSelectPreset = viewModel::onVoicePresetSelected,
+                    onPitchChange = viewModel::onVoicePitchChange,
+                    onSpeedChange = viewModel::onVoiceSpeedChange,
+                    onStyleDescriptionChange = viewModel::onVoiceStyleDescriptionChange,
+                    onTogglePreview = {
+                        val sampleName = uiState.name.ifBlank { "aku" }
+                        voiceManager.previewVoice(
+                            pitch = uiState.voicePitch,
+                            speed = uiState.voiceSpeed,
+                            sampleText = "Halo, aku $sampleName. Senang mengobrol denganmu hari ini."
+                        )
+                    }
+                )
+
+                // Exclusive Gacha Pool Cards (Min 5 images)
+                GachaPoolEditorCard(
+                    poolCards = uiState.gachaPoolCards,
+                    isPicking = uiState.isPickingPoolCards,
+                    onAddCardsClick = {
+                        poolCardPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onCycleRarity = viewModel::cyclePoolCardRarity,
+                    onRemoveCard = viewModel::removePoolCard
+                )
+
                 Button(
                     onClick = { viewModel.saveCharacter(onCharacterSaved) },
                     enabled = !uiState.isSaving,
@@ -591,3 +663,385 @@ private fun editorFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = MaterialTheme.colorScheme.primary,
     unfocusedBorderColor = MaterialTheme.colorScheme.outline
 )
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VoiceCustomizationCard(
+    selectedPreset: VoicePreset,
+    pitch: Float,
+    speed: Float,
+    styleDescription: String,
+    isPreviewPlaying: Boolean,
+    onSelectPreset: (VoicePreset) -> Unit,
+    onPitchChange: (Float) -> Unit,
+    onSpeedChange: (Float) -> Unit,
+    onStyleDescriptionChange: (String) -> Unit,
+    onTogglePreview: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Pilihan Suara Custom",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = onTogglePreview,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("preview_voice_button")
+                ) {
+                    Icon(
+                        imageVector = if (isPreviewPlaying) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isPreviewPlaying) "Hentikan" else "Tes Suara",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+
+            Text(
+                text = "Pilih karakter suara dan intonasi TTS untuk dialog obrolan.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VoicePreset.entries.forEach { preset ->
+                    val selected = selectedPreset == preset
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectPreset(preset) },
+                        label = { Text(preset.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier.testTag("voice_preset_${preset.name.lowercase()}")
+                    )
+                }
+            }
+
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Nada (Pitch)", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = String.format(Locale.US, "%.2fx", pitch),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = pitch,
+                    onValueChange = onPitchChange,
+                    valueRange = 0.6f..1.5f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier.testTag("voice_pitch_slider")
+                )
+            }
+
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Kecepatan (Speed)", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = String.format(Locale.US, "%.2fx", speed),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                Slider(
+                    value = speed,
+                    onValueChange = onSpeedChange,
+                    valueRange = 0.65f..1.45f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.secondary,
+                        activeTrackColor = MaterialTheme.colorScheme.secondary
+                    ),
+                    modifier = Modifier.testTag("voice_speed_slider")
+                )
+            }
+
+            OutlinedTextField(
+                value = styleDescription,
+                onValueChange = onStyleDescriptionChange,
+                label = { Text("Deskripsi Gaya Bicara") },
+                placeholder = {
+                    Text("Misal: Lembut berbisik, sering memanggil 'sayang', kadang menggoda…")
+                },
+                minLines = 2,
+                maxLines = 4,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("voice_style_description_input")
+            )
+        }
+    }
+}
+
+@Composable
+private fun GachaPoolEditorCard(
+    poolCards: List<GachaPoolCardEntity>,
+    isPicking: Boolean,
+    onAddCardsClick: () -> Unit,
+    onCycleRarity: (String) -> Unit,
+    onRemoveCard: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val meetsRequirement = poolCards.size >= AffinityTier.MIN_GACHA_POOL_SIZE
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (meetsRequirement) {
+                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.outline
+            }
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ConfirmationNumber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Kartu Eksklusif Gacha",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (meetsRequirement) {
+                        MaterialTheme.colorScheme.tertiaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    }
+                ) {
+                    Text(
+                        text = "${poolCards.size}/${AffinityTier.MIN_GACHA_POOL_SIZE} min",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (meetsRequirement) {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = if (meetsRequirement) {
+                    "Gacha aktif! Minimal 5 gambar terpenuhi. Ketuk label R/SR/SSR pada kartu untuk mengatur tier."
+                } else {
+                    "Wajib tambahkan minimal ${AffinityTier.MIN_GACHA_POOL_SIZE} gambar kartu eksklusif agar tombol Gacha aktif."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            // 3-column grid: existing cards + "+ Tambah Kartu" slot
+            val slotCount = poolCards.size + 1
+            val rows = (0 until slotCount).chunked(3)
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows.forEach { rowIndices ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowIndices.forEach { index ->
+                            if (index < poolCards.size) {
+                                val card = poolCards[index]
+                                val rarityColor = when (card.rarity) {
+                                    "SSR" -> Color(0xFFF472B6)
+                                    "SR" -> Color(0xFFA78BFA)
+                                    else -> Color(0xFF38BDF8)
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(1.5.dp, rarityColor.copy(alpha = 0.7f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(3f / 4f)
+                                ) {
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        val file = File(card.imagePath)
+                                        if (file.exists()) {
+                                            AsyncImage(
+                                                model = ImageRequest.Builder(context)
+                                                    .data(file)
+                                                    .crossfade(true)
+                                                    .build(),
+                                                contentDescription = card.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        Surface(
+                                            onClick = { onCycleRarity(card.id) },
+                                            color = rarityColor,
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(6.dp)
+                                                .testTag("pool_card_rarity_${index}")
+                                        ) {
+                                            Text(
+                                                text = card.rarity,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = Color(0xFF090D16),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onRemoveCard(card.id) },
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(2.dp)
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xAA090D16))
+                                                .testTag("remove_pool_card_${index}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Hapus kartu",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                // "+ Tambah Kartu" Slot
+                                Surface(
+                                    onClick = onAddCardsClick,
+                                    enabled = !isPicking,
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(
+                                        width = 1.5.dp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(3f / 4f)
+                                        .testTag("add_gacha_pool_card_slot")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        if (isPicking) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(24.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Add,
+                                                    contentDescription = "Tambah Kartu",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = "+ Tambah Kartu",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        repeat(3 - rowIndices.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

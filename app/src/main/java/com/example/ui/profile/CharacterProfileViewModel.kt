@@ -18,6 +18,7 @@ data class CharacterProfileUiState(
     val character: CharacterEntity? = null,
     val messageCount: Int = 0,
     val gachaCards: List<GachaCardEntity> = emptyList(),
+    val gachaPoolCount: Int = 0,
     val isLoading: Boolean = true
 )
 
@@ -32,12 +33,14 @@ class CharacterProfileViewModel(
     val uiState: StateFlow<CharacterProfileUiState> = combine(
         repository.observeCharacter(characterId),
         repository.observeMessages(characterId),
-        repository.observeGachaCards(characterId)
-    ) { character, chatMessages, cards ->
+        repository.observeGachaCards(characterId),
+        repository.observeGachaPool(characterId)
+    ) { character, chatMessages, cards, poolCards ->
         CharacterProfileUiState(
             character = character,
             messageCount = chatMessages.size,
             gachaCards = cards,
+            gachaPoolCount = poolCards.size,
             isLoading = false
         )
     }.stateIn(

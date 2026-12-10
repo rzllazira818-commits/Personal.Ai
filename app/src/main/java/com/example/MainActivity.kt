@@ -53,6 +53,8 @@ import com.example.ui.gacha.GachaScreen
 import com.example.ui.gacha.GachaViewModel
 import com.example.ui.home.HomeScreen
 import com.example.ui.home.HomeViewModel
+import com.example.ui.phone.CharacterPhoneScreen
+import com.example.ui.phone.CharacterPhoneViewModel
 import com.example.ui.profile.CharacterProfileScreen
 import com.example.ui.profile.CharacterProfileViewModel
 import com.example.ui.settings.SettingsScreen
@@ -67,6 +69,7 @@ object AppRoutes {
     const val PROFILE = "profile/{characterId}"
     const val AFFINITY = "affinity/{characterId}"
     const val GACHA = "gacha/{characterId}"
+    const val PHONE = "phone/{characterId}"
 
     fun chat(characterId: String): String = "chat/$characterId"
     fun editor(characterId: String? = null): String =
@@ -74,6 +77,7 @@ object AppRoutes {
     fun profile(characterId: String): String = "profile/$characterId"
     fun affinity(characterId: String): String = "affinity/$characterId"
     fun gacha(characterId: String): String = "gacha/$characterId"
+    fun phone(characterId: String): String = "phone/$characterId"
 }
 
 class MainActivity : ComponentActivity() {
@@ -327,6 +331,9 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             onOpenProfile = { id ->
                                 navController.navigate(AppRoutes.profile(id))
                             },
+                            onOpenPhone = { id ->
+                                navController.navigate(AppRoutes.phone(id))
+                            },
                             onEditCharacter = { id ->
                                 navController.navigate(AppRoutes.editor(id))
                             },
@@ -398,6 +405,27 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                         )
                         GachaScreen(
                             viewModel = gachaVm,
+                            onNavigateBack = { navController.popBackStack() },
+                            onEditCharacter = { id ->
+                                navController.navigate(AppRoutes.editor(id))
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.PHONE,
+                        arguments = listOf(
+                            navArgument("characterId") {
+                                type = NavType.StringType
+                            }
+                        )
+                    ) { entry ->
+                        val characterId = entry.arguments?.getString("characterId") ?: return@composable
+                        val phoneVm: CharacterPhoneViewModel = viewModel(
+                            factory = CharacterPhoneViewModel.Factory(repository, characterId)
+                        )
+                        CharacterPhoneScreen(
+                            viewModel = phoneVm,
                             onNavigateBack = { navController.popBackStack() }
                         )
                     }

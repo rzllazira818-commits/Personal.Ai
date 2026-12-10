@@ -4,8 +4,12 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.GachaPoolCardEntity
+import com.example.data.local.VoicePreset
 import com.example.data.repository.PersonaRepository
 import com.example.ui.theme.CharacterAccentOptions
+import java.util.UUID
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +24,12 @@ data class CharacterEditorUiState(
     val accentColorHex: Long = CharacterAccentOptions.first(),
     val greeting: String = "",
     val systemPrompt: String = "",
+    val voicePreset: VoicePreset = VoicePreset.MANJA_LEMBUT,
+    val voicePitch: Float = VoicePreset.MANJA_LEMBUT.defaultPitch,
+    val voiceSpeed: Float = VoicePreset.MANJA_LEMBUT.defaultSpeed,
+    val voiceStyleDescription: String = "",
+    val gachaPoolCards: List<GachaPoolCardEntity> = emptyList(),
+    val isPickingPoolCards: Boolean = false,
     val nameError: String? = null,
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
@@ -48,6 +58,7 @@ class CharacterEditorViewModel(
         if (characterId != null) {
             viewModelScope.launch {
                 val char = repository.getCharacterOnce(characterId)
+                val pool = repository.getGachaPoolOnce(characterId)
                 if (char != null) {
                     _uiState.update {
                         it.copy(
@@ -58,6 +69,11 @@ class CharacterEditorViewModel(
                             accentColorHex = char.accentColorHex,
                             greeting = char.greeting,
                             systemPrompt = char.systemPrompt,
+                            voicePreset = VoicePreset.fromStored(char.voicePreset),
+                            voicePitch = char.voicePitch,
+                            voiceSpeed = char.voiceSpeed,
+                            voiceStyleDescription = char.voiceStyleDescription,
+                            gachaPoolCards = pool,
                             isLoading = false
                         )
                     }
@@ -82,6 +98,91 @@ class CharacterEditorViewModel(
 
     fun onAccentColorSelected(colorHex: Long) {
         _uiState.update { it.copy(accentColorHex = colorHex) }
+    }
+
+    fun onVoicePresetSelected(preset: VoicePreset) {
+        _uiState.update {
+            it.copy(
+                voicePreset = preset,
+                voicePitch = preset.defaultPitch,
+                voiceSpeed = preset.defaultSpeed
+            )
+        }
+    }
+
+    fun onVoicePitchChange(pitch: Float) {
+        val rounded = ((pitch * 20f).roundToInt() / 20f).coerceIn(0.6f, 1.5f)
+        _uiState.update { it.copy(voicePitch = rounded) }
+    }
+
+    fun onVoiceSpeedChange(speed: Float) {
+        val rounded = ((speed * 20f).roundToInt() / 20f).coerceIn(0.65f, 1.45f)
+        _uiState.update { it.copy(voiceSpeed = rounded) }
+    }
+
+    fun onVoiceStyleDescriptionChange(description: String) {
+        _uiState.update { it.copy(voiceStyleDescription = description) }
+    }
+
+    fun onPoolCardsPicked(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPickingPoolCards = true) }
+            val existingCount = _uiState.value.gachaPoolCards.size
+            val charId = _uiState.value.existingId.orEmpty()
+            val added = mutableListOf<GachaPoolCardEntity>()
+            uris.forEachIndexed { idx, uri ->
+                val savedPath = repository.saveGachaPoolCardFromUri(uri)
+                if (!savedPath.isNullOrBlank()) {
+                    val slotNum = existingCount + idx + 1
+                    val defaultRarity = when {
+                        slotNum % 5 == 0 -> "SSR"
+                        slotNum % 3 == 0 -> "SR"
+                        else -> "R"
+                    }
+                    added.add(
+                        GachaPoolCardEntity(
+                            id = UUID.randomUUID().toString(),
+                            characterId = charId,
+                            imagePath = savedPath,
+                            rarity = defaultRarity,
+                            title = "Kartu Eksklusif #$slotNum",
+                            createdAt = System.currentTimeMillis() + idx
+                        )
+                    )
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    gachaPoolCards = it.gachaPoolCards + added,
+                    isPickingPoolCards = false
+                )
+            }
+        }
+    }
+
+    fun cyclePoolCardRarity(cardId: String) {
+        _uiState.update { state ->
+            val updated = state.gachaPoolCards.map { card ->
+                if (card.id == cardId) {
+                    val nextRarity = when (card.rarity) {
+                        "R" -> "SR"
+                        "SR" -> "SSR"
+                        else -> "R"
+                    }
+                    card.copy(rarity = nextRarity)
+                } else {
+                    card
+                }
+            }
+            state.copy(gachaPoolCards = updated)
+        }
+    }
+
+    fun removePoolCard(cardId: String) {
+        _uiState.update { state ->
+            state.copy(gachaPoolCards = state.gachaPoolCards.filterNot { it.id == cardId })
+        }
     }
 
     fun applyTemplate(greeting: String, systemPrompt: String) {
@@ -197,7 +298,12 @@ class CharacterEditorViewModel(
                 wallpaperPath = current.wallpaperPath,
                 accentColorHex = current.accentColorHex,
                 greeting = current.greeting,
-                systemPrompt = current.systemPrompt
+                systemPrompt = current.systemPrompt,
+                voicePreset = current.voicePreset.name,
+                voicePitch = current.voicePitch,
+                voiceSpeed = current.voiceSpeed,
+                voiceStyleDescription = current.voiceStyleDescription,
+                gachaPoolCards = current.gachaPoolCards
             )
             _uiState.update { it.copy(isSaving = false) }
             onSaved(savedId)

@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.local.AffinityTier
 import com.example.data.local.GachaCardEntity
 import java.io.File
 
@@ -74,6 +75,7 @@ import java.io.File
 fun GachaScreen(
     viewModel: GachaViewModel,
     onNavigateBack: () -> Unit,
+    onEditCharacter: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -260,9 +262,38 @@ fun GachaScreen(
                     }
                 }
 
+                val hasEnoughPoolCards = uiState.poolCardCount >= AffinityTier.MIN_GACHA_POOL_SIZE
+                val hasTickets = (character?.gachaTickets ?: 0) > 0
+
+                if (!hasEnoughPoolCards && character != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Minimal ${AffinityTier.MIN_GACHA_POOL_SIZE} gambar kartu eksklusif diperlukan pada karakter ini untuk mengaktifkan Gacha (${uiState.poolCardCount}/${AffinityTier.MIN_GACHA_POOL_SIZE}).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            FilledTonalButton(
+                                onClick = { onEditCharacter(character.id) },
+                                modifier = Modifier.testTag("gacha_add_pool_cards_button")
+                            ) {
+                                Text("Tambah Kartu di Edit Karakter")
+                            }
+                        }
+                    }
+                }
+
                 Button(
                     onClick = viewModel::pullCard,
-                    enabled = !uiState.isPulling && (character?.gachaTickets ?: 0) > 0,
+                    enabled = !uiState.isPulling && hasTickets && hasEnoughPoolCards,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.secondary,
@@ -280,10 +311,10 @@ fun GachaScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if ((character?.gachaTickets ?: 0) > 0) {
-                            "Tarik Kartu Gacha (1 Tiket)"
-                        } else {
-                            "Tiket Habis • Chat untuk Naik Level"
+                        text = when {
+                            !hasEnoughPoolCards -> "Butuh Min. 5 Kartu (${uiState.poolCardCount}/5)"
+                            hasTickets -> "Tarik Kartu Gacha (1 Tiket)"
+                            else -> "Tiket Habis • Chat untuk Naik Level"
                         },
                         style = MaterialTheme.typography.labelLarge
                     )

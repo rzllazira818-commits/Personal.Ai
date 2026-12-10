@@ -1,6 +1,7 @@
 package com.example.data.json
 
 import com.example.data.local.CharacterEntity
+import com.example.data.local.VoicePreset
 import org.json.JSONObject
 
 data class ImportedCharacterPayload(
@@ -8,11 +9,15 @@ data class ImportedCharacterPayload(
     val greeting: String,
     val systemPrompt: String,
     val accentColorHex: Long,
-    val avatarBase64: String?
+    val avatarBase64: String?,
+    val voicePreset: String = VoicePreset.MANJA_LEMBUT.name,
+    val voicePitch: Float = VoicePreset.MANJA_LEMBUT.defaultPitch,
+    val voiceSpeed: Float = VoicePreset.MANJA_LEMBUT.defaultSpeed,
+    val voiceStyleDescription: String = ""
 )
 
 object CharacterJsonCodec {
-    private const val SCHEMA_VERSION = 1
+    private const val SCHEMA_VERSION = 2
 
     fun toJsonString(
         character: CharacterEntity,
@@ -25,6 +30,10 @@ object CharacterJsonCodec {
             put("greeting", character.greeting)
             put("systemPrompt", character.systemPrompt)
             put("accentColorHex", character.accentColorHex)
+            put("voicePreset", character.voicePreset)
+            put("voicePitch", character.voicePitch.toDouble())
+            put("voiceSpeed", character.voiceSpeed.toDouble())
+            put("voiceStyleDescription", character.voiceStyleDescription)
             if (!avatarBase64.isNullOrBlank()) {
                 put("avatarBase64", avatarBase64)
             }
@@ -55,13 +64,29 @@ object CharacterJsonCodec {
             }
 
             val avatarBase64 = obj.optString("avatarBase64").takeIf { it.isNotBlank() }
+            val preset = VoicePreset.fromStored(obj.optString("voicePreset"))
+            val pitch = if (obj.has("voicePitch")) {
+                obj.optDouble("voicePitch", preset.defaultPitch.toDouble()).toFloat()
+            } else {
+                preset.defaultPitch
+            }
+            val speed = if (obj.has("voiceSpeed")) {
+                obj.optDouble("voiceSpeed", preset.defaultSpeed.toDouble()).toFloat()
+            } else {
+                preset.defaultSpeed
+            }
+            val voiceStyleDescription = obj.optString("voiceStyleDescription").trim()
 
             ImportedCharacterPayload(
                 name = name,
                 greeting = greeting,
                 systemPrompt = systemPrompt,
                 accentColorHex = accent,
-                avatarBase64 = avatarBase64
+                avatarBase64 = avatarBase64,
+                voicePreset = preset.name,
+                voicePitch = pitch,
+                voiceSpeed = speed,
+                voiceStyleDescription = voiceStyleDescription
             )
         }
     }

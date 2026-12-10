@@ -5,6 +5,50 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+enum class VoicePreset(
+    val label: String,
+    val defaultPitch: Float,
+    val defaultSpeed: Float,
+    val promptDirective: String
+) {
+    MANJA_LEMBUT(
+        label = "Manja Lembut",
+        defaultPitch = 1.18f,
+        defaultSpeed = 0.92f,
+        promptDirective = "Gaya bicara lembut, manja, hangat, dan penuh perhatian."
+    ),
+    DEWASA_KEIBUAN(
+        label = "Dewasa Keibuan",
+        defaultPitch = 0.95f,
+        defaultSpeed = 0.90f,
+        promptDirective = "Gaya bicara dewasa, keibuan, tenang, sabar, dan mengayomi."
+    ),
+    CERIA(
+        label = "Ceria",
+        defaultPitch = 1.15f,
+        defaultSpeed = 1.10f,
+        promptDirective = "Gaya bicara ceria, antusias, ekspresif, dan penuh semangat."
+    ),
+    DINGIN(
+        label = "Dingin",
+        defaultPitch = 0.88f,
+        defaultSpeed = 0.96f,
+        promptDirective = "Gaya bicara tenang, dingin, elegan, singkat, dan misterius."
+    ),
+    SERAK_SENSUAL(
+        label = "Serak Sensual",
+        defaultPitch = 0.80f,
+        defaultSpeed = 0.85f,
+        promptDirective = "Gaya bicara rendah, pelan, intim, memikat, dan berbisik halus."
+    );
+
+    companion object {
+        fun fromStored(value: String?): VoicePreset {
+            return entries.firstOrNull { it.name == value } ?: MANJA_LEMBUT
+        }
+    }
+}
+
 @Entity(tableName = "characters")
 data class CharacterEntity(
     @PrimaryKey val id: String,
@@ -14,6 +58,10 @@ data class CharacterEntity(
     val accentColorHex: Long = 0xFF38BDF8L,
     val greeting: String,
     val systemPrompt: String,
+    val voicePreset: String = VoicePreset.MANJA_LEMBUT.name,
+    val voicePitch: Float = VoicePreset.MANJA_LEMBUT.defaultPitch,
+    val voiceSpeed: Float = VoicePreset.MANJA_LEMBUT.defaultSpeed,
+    val voiceStyleDescription: String = "",
     val exp: Int = 0,
     val level: Int = 1,
     val gachaTickets: Int = 3,
@@ -64,6 +112,27 @@ data class GachaCardEntity(
     val obtainedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "gacha_pool_cards",
+    foreignKeys = [
+        ForeignKey(
+            entity = CharacterEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["characterId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["characterId"])]
+)
+data class GachaPoolCardEntity(
+    @PrimaryKey val id: String,
+    val characterId: String,
+    val imagePath: String,
+    val rarity: String = "R", // "R", "SR", "SSR"
+    val title: String = "Kartu Eksklusif",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 enum class AffinityTier(
     val displayName: String,
     val levelRange: IntRange,
@@ -99,6 +168,7 @@ enum class AffinityTier(
         const val MAX_LEVEL = 20
         const val EXP_PER_LEVEL = 100
         const val EXP_PER_MESSAGE = 15
+        const val MIN_GACHA_POOL_SIZE = 5
 
         fun forLevel(level: Int): AffinityTier {
             return entries.firstOrNull { level in it.levelRange } ?: STELLAR

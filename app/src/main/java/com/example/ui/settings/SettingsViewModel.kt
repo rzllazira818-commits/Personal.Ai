@@ -21,6 +21,10 @@ data class SettingsUiState(
     val temperature: Float = AppSettings.DEFAULT_TEMPERATURE,
     val replyStyle: ReplyStyle = ReplyStyle.SHORT,
     val autoVoiceEnabled: Boolean = false,
+    val ageVerified18Plus: Boolean = false,
+    val adultModeEnabled: Boolean = false,
+    val isVipUnlocked: Boolean = false,
+    val isOwnerBypass: Boolean = false,
     val isTestingConnection: Boolean = false,
     val statusMessage: String? = null,
     val isStatusSuccess: Boolean = false
@@ -43,7 +47,11 @@ class SettingsViewModel(
                     modelName = initial.modelName,
                     temperature = initial.temperature,
                     replyStyle = initial.replyStyle,
-                    autoVoiceEnabled = initial.autoVoiceEnabled
+                    autoVoiceEnabled = initial.autoVoiceEnabled,
+                    ageVerified18Plus = initial.ageVerified18Plus,
+                    adultModeEnabled = initial.adultModeEnabled,
+                    isVipUnlocked = initial.isVipUnlocked,
+                    isOwnerBypass = initial.isOwnerBypass
                 )
             }
             repository.settingsFlow.collect { latest ->
@@ -53,7 +61,11 @@ class SettingsViewModel(
                         modelName = latest.modelName,
                         temperature = latest.temperature,
                         replyStyle = latest.replyStyle,
-                        autoVoiceEnabled = latest.autoVoiceEnabled
+                        autoVoiceEnabled = latest.autoVoiceEnabled,
+                        ageVerified18Plus = latest.ageVerified18Plus,
+                        adultModeEnabled = latest.adultModeEnabled,
+                        isVipUnlocked = latest.isVipUnlocked,
+                        isOwnerBypass = latest.isOwnerBypass
                     )
                 }
             }
@@ -120,6 +132,23 @@ class SettingsViewModel(
     fun onAutoVoiceToggled(enabled: Boolean) {
         viewModelScope.launch {
             repository.saveAutoVoiceEnabled(enabled)
+        }
+    }
+
+    fun onAdultModeToggled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAdultModeEnabled(enabled)
+        }
+    }
+
+    fun verifyOwnerPin(pin: String): Boolean {
+        return if (pin.trim() == AppSettings.OWNER_SECRET_PIN) {
+            viewModelScope.launch {
+                repository.activateOwnerVipPermanent()
+            }
+            true
+        } else {
+            false
         }
     }
 

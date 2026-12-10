@@ -39,7 +39,12 @@ data class ChatUiState(
 sealed interface ChatEvent {
     data class ShowSnackbar(val message: String) : ChatEvent
     data class LaunchShareJson(val uri: Uri, val characterName: String) : ChatEvent
-    data class SpeakAutoReply(val messageId: Long, val content: String) : ChatEvent
+    data class SpeakAutoReply(
+        val messageId: Long,
+        val content: String,
+        val pitch: Float,
+        val speed: Float
+    ) : ChatEvent
 }
 
 class ChatViewModel(
@@ -194,9 +199,15 @@ class ChatViewModel(
                     if (uiState.value.autoVoiceEnabled) {
                         val latestModelMsg = repository.observeMessages(characterId).first()
                             .lastOrNull { it.role == "model" }
+                        val char = uiState.value.character
                         if (latestModelMsg != null) {
                             _events.emit(
-                                ChatEvent.SpeakAutoReply(latestModelMsg.id, latestModelMsg.content)
+                                ChatEvent.SpeakAutoReply(
+                                    messageId = latestModelMsg.id,
+                                    content = latestModelMsg.content,
+                                    pitch = char?.voicePitch ?: 1.0f,
+                                    speed = char?.voiceSpeed ?: 1.0f
+                                )
                             )
                         }
                     }
@@ -221,9 +232,15 @@ class ChatViewModel(
                     if (uiState.value.autoVoiceEnabled) {
                         val latestModelMsg = repository.observeMessages(characterId).first()
                             .lastOrNull { it.role == "model" }
+                        val char = uiState.value.character
                         if (latestModelMsg != null) {
                             _events.emit(
-                                ChatEvent.SpeakAutoReply(latestModelMsg.id, latestModelMsg.content)
+                                ChatEvent.SpeakAutoReply(
+                                    messageId = latestModelMsg.id,
+                                    content = latestModelMsg.content,
+                                    pitch = char?.voicePitch ?: 1.0f,
+                                    speed = char?.voiceSpeed ?: 1.0f
+                                )
                             )
                         }
                     }
@@ -262,9 +279,15 @@ class ChatViewModel(
                         if (uiState.value.autoVoiceEnabled) {
                             val latestModelMsg = repository.observeMessages(characterId).first()
                                 .lastOrNull { it.role == "model" }
+                            val char = uiState.value.character
                             if (latestModelMsg != null) {
                                 _events.emit(
-                                    ChatEvent.SpeakAutoReply(latestModelMsg.id, latestModelMsg.content)
+                                    ChatEvent.SpeakAutoReply(
+                                        messageId = latestModelMsg.id,
+                                        content = latestModelMsg.content,
+                                        pitch = char?.voicePitch ?: 1.0f,
+                                        speed = char?.voiceSpeed ?: 1.0f
+                                    )
                                 )
                             }
                         }

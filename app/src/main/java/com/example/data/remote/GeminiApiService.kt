@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.data.local.VoicePreset
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.ReplyStyle
 import com.squareup.moshi.Moshi
@@ -61,7 +62,10 @@ class GeminiApiService {
         systemPrompt: String,
         messages: List<Pair<String, String>>,
         temperature: Float,
-        replyStyle: ReplyStyle = ReplyStyle.SHORT
+        replyStyle: ReplyStyle = ReplyStyle.SHORT,
+        voicePreset: VoicePreset = VoicePreset.MANJA_LEMBUT,
+        voiceStyleDescription: String = "",
+        adultModeEnabled: Boolean = false
     ): Result<String> {
         val trimmedKey = apiKey.trim()
         if (trimmedKey.isBlank()) {
@@ -99,7 +103,10 @@ class GeminiApiService {
 
         val combinedSystemInstruction = buildStrictSystemInstruction(
             characterPrompt = systemPrompt,
-            replyStyle = replyStyle
+            replyStyle = replyStyle,
+            voicePreset = voicePreset,
+            voiceStyleDescription = voiceStyleDescription,
+            adultModeEnabled = adultModeEnabled
         )
 
         val request = GeminiGenerateRequest(
@@ -281,7 +288,10 @@ class GeminiApiService {
 
     private fun buildStrictSystemInstruction(
         characterPrompt: String,
-        replyStyle: ReplyStyle
+        replyStyle: ReplyStyle,
+        voicePreset: VoicePreset = VoicePreset.MANJA_LEMBUT,
+        voiceStyleDescription: String = "",
+        adultModeEnabled: Boolean = false
     ): String {
         val lengthDirective = when (replyStyle) {
             ReplyStyle.SHORT ->
@@ -293,12 +303,28 @@ class GeminiApiService {
                 "GAYA BALASAN (PANJANG / ROLEPLAY): Balas secara mendalam dan imersif dengan dialog serta deskripsi adegan roleplay yang kaya."
         }
 
+        val cleanVoiceStyle = voiceStyleDescription.trim()
+        val voiceDirective = buildString {
+            append("KARAKTER SUARA & INTONASI (${voicePreset.label}): ${voicePreset.promptDirective}")
+            if (cleanVoiceStyle.isNotEmpty()) {
+                append(" Detail gaya bicara karakter: $cleanVoiceStyle")
+            }
+        }
+
+        val maturityDirective = if (adultModeEnabled) {
+            "MODE DEWASA (18+) AKTIF: Pengguna telah terverifikasi 18+. Kamu boleh merespons tema romansa dewasa, kedewasaan emosional, dan drama roleplay secara dewasa dan intens namun tetap sesuai karakter."
+        } else {
+            "MODE AMAN: Jaga percakapan tetap sopan, hangat, dan ramah."
+        }
+
         val formatRules = """
             |ATURAN FORMAT WAJIB (PATUHI 100%):
             |1. Setiap tindakan, gerakan tubuh, atau ekspresi wajah WAJIB ditulis di dalam tanda bintang tunggal *seperti ini*.
             |2. DILARANG KERAS memakai tanda kurung (...) atau tanda kurung siku [...] untuk menulis aksi, ekspresi, atau narasi.
             |3. Jangan menulis narasi panjang di luar aturan panjang balasan.
             |4. $lengthDirective
+            |5. $voiceDirective
+            |6. $maturityDirective
         """.trimMargin()
 
         val cleanPersona = characterPrompt.trim()
