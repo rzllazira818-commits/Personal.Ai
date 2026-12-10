@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">PersonaAI</string>
+    <string name="tab_characters">Karakter</string>
+    <string name="tab_settings">Pengaturan</string>
+    <string name="new_character">Buat Karakter</string>
+    <string name="import_character">Impor JSON</string>
+    <string name="typing_indicator">Sedang mengetik…</string>
+</resources>

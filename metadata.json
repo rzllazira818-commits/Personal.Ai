@@ -1,0 +1,6 @@
+{
+  "name": "PersonaAI",
+  "description": "Aplikasi chat AI multi-karakter bergaya modern mode gelap dengan sistem Bring Your Own Key (Gemini 3.5 Flash Lite), penyimpanan offline lokal, serta ekspor dan impor profil karakter JSON.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
