@@ -114,12 +114,14 @@ fun PhoneAppDetailContent(
         ) {
             when (appId) {
                 PhoneAppId.MESSAGES -> MessagesAppView(
+                    characterName = phoneData.characterName,
                     items = phoneData.regularMessages,
                     selectedIndex = selectedMessageIndex,
                     isSecret = false,
                     onSelectThread = onSelectMessageThread
                 )
                 PhoneAppId.ECHO_CHAT -> MessagesAppView(
+                    characterName = phoneData.characterName,
                     items = phoneData.echoSecretChats,
                     selectedIndex = selectedMessageIndex,
                     isSecret = true,
@@ -148,6 +150,7 @@ fun PhoneAppDetailContent(
 
 @Composable
 private fun MessagesAppView(
+    characterName: String,
     items: List<PhoneMessageItem>,
     selectedIndex: Int?,
     isSecret: Boolean,
@@ -189,8 +192,9 @@ private fun MessagesAppView(
             }
 
             thread.fullThread.forEach { (speaker, msg) ->
-                val isSelf = speaker != "Mr. K" && speaker != "Kontak Tanpa Nama" &&
-                    speaker != "Rina" && speaker != "Kurir" && speaker != "Klien Malam" && speaker != "Kamu"
+                val isSelf = speaker.equals(characterName, ignoreCase = true) ||
+                    speaker.equals("Saya", ignoreCase = true) ||
+                    speaker.equals("Aku", ignoreCase = true)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = if (isSelf) Arrangement.End else Arrangement.Start
@@ -250,7 +254,7 @@ private fun MessagesAppView(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Echo Chat (Ruang Rahasia): Ketuk percakapan untuk memeriksa pesan tersembunyi.",
+                        text = "Echo Chat (Ruang Privasi): Ketuk percakapan untuk membaca detail obrolan terarsip.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFFBCFE8)
                     )

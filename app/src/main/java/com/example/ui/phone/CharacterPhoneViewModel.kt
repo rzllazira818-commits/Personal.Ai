@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 data class CharacterPhoneUiState(
     val character: CharacterEntity? = null,
@@ -17,17 +18,21 @@ data class CharacterPhoneUiState(
     val activeApp: PhoneAppId? = null,
     val selectedMessageIndex: Int? = null,
     val selectedPhotoPath: String? = null,
+    val isSyncing: Boolean = false,
+    val syncError: String? = null,
     val isLoading: Boolean = true
 )
 
 class CharacterPhoneViewModel(
-    repository: PersonaRepository,
-    characterId: String
+    private val repository: PersonaRepository,
+    private val characterId: String
 ) : ViewModel() {
 
     private val activeAppFlow = MutableStateFlow<PhoneAppId?>(null)
     private val selectedMessageIndexFlow = MutableStateFlow<Int?>(null)
     private val selectedPhotoPathFlow = MutableStateFlow<String?>(null)
+    private val isSyncingFlow = MutableStateFlow(false)
+    private val syncErrorFlow = MutableStateFlow<String?>(null)
 
     private val repoDataFlow = combine(
         repository.observeCharacter(characterId),
@@ -36,7 +41,7 @@ class CharacterPhoneViewModel(
         repository.observeGachaPool(characterId)
     ) { character, messages, unlockedCards, poolCards ->
         val phoneData = character?.let {
-            CharacterPhoneGenerator.generate(
+            CharacterPhoneGenerator.fromStoredOrFallback(
                 character = it,
                 messages = messages,
                 unlockedCards = unlockedCards,
@@ -49,21 +54,25 @@ class CharacterPhoneViewModel(
     private val navStateFlow = combine(
         activeAppFlow,
         selectedMessageIndexFlow,
-        selectedPhotoPathFlow
-    ) { app, msgIdx, photoPath ->
-        Triple(app, msgIdx, photoPath)
+        selectedPhotoPathFlow,
+        isSyncingFlow,
+        syncErrorFlow
+    ) { app, msgIdx, photoPath, isSyncing, syncError ->
+        PhoneUiControls(app, msgIdx, photoPath, isSyncing, syncError)
     }
 
     val uiState: StateFlow<CharacterPhoneUiState> = combine(
         repoDataFlow,
         navStateFlow
-    ) { (character, phoneData), (app, msgIdx, photoPath) ->
+    ) { (character, phoneData), controls ->
         CharacterPhoneUiState(
             character = character,
             phoneData = phoneData,
-            activeApp = app,
-            selectedMessageIndex = msgIdx,
-            selectedPhotoPath = photoPath,
+            activeApp = controls.activeApp,
+            selectedMessageIndex = controls.selectedMessageIndex,
+            selectedPhotoPath = controls.selectedPhotoPath,
+            isSyncing = controls.isSyncing,
+            syncError = controls.syncError,
             isLoading = false
         )
     }.stateIn(
@@ -71,6 +80,36 @@ class CharacterPhoneViewModel(
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = CharacterPhoneUiState()
     )
+
+    private data class PhoneUiControls(
+        val activeApp: PhoneAppId?,
+        val selectedMessageIndex: Int?,
+        val selectedPhotoPath: String?,
+        val isSyncing: Boolean,
+        val syncError: String?
+    )
+
+    init {
+        refreshPhoneWithAi()
+    }
+
+    fun refreshPhoneWithAi() {
+        if (isSyncingFlow.value) return
+        isSyncingFlow.value = true
+        syncErrorFlow.value = null
+
+        viewModelScope.launch {
+            val result = repository.syncCharacterPhoneWithAi(characterId)
+            isSyncingFlow.value = false
+            result.onFailure { err ->
+                syncErrorFlow.value = err.message ?: "Gagal menyinkronkan isi HP karakter."
+            }
+        }
+    }
+
+    fun dismissSyncError() {
+        syncErrorFlow.value = null
+    }
 
     fun openApp(appId: PhoneAppId) {
         activeAppFlow.value = appId

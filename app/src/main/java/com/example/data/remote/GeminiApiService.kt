@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.data.local.ChatMessageEntity
 import com.example.data.local.VoicePreset
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.ReplyStyle
@@ -15,6 +16,13 @@ import retrofit2.http.Body
 import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.Url
+
+data class ChatTurnInput(
+    val role: String,
+    val text: String,
+    val imageBase64: String? = null,
+    val mimeType: String = "image/jpeg"
+)
 
 interface GeminiRetrofitApi {
     @POST
@@ -60,12 +68,13 @@ class GeminiApiService {
         apiKey: String,
         model: String,
         systemPrompt: String,
-        messages: List<Pair<String, String>>,
+        messages: List<ChatTurnInput>,
         temperature: Float,
         replyStyle: ReplyStyle = ReplyStyle.SHORT,
         voicePreset: VoicePreset = VoicePreset.MANJA_LEMBUT,
         voiceStyleDescription: String = "",
-        adultModeEnabled: Boolean = false
+        adultModeEnabled: Boolean = false,
+        phoneContextSummary: String? = null
     ): Result<String> {
         val trimmedKey = apiKey.trim()
         if (trimmedKey.isBlank()) {
@@ -74,24 +83,43 @@ class GeminiApiService {
             )
         }
 
-        // Merge consecutive turns with the same role to satisfy Gemini turn ordering
         val normalizedContents = mutableListOf<GeminiContent>()
-        for ((role, text) in messages) {
-            val cleanText = text.trim()
-            if (cleanText.isEmpty()) continue
-            val normalizedRole = if (role == "model") "model" else "user"
+        for (turn in messages) {
+            val cleanText = turn.text.trim()
+            val hasImage = !turn.imageBase64.isNullOrBlank()
+            if (cleanText.isEmpty() && !hasImage) continue
+
+            val parts = buildList {
+                if (hasImage) {
+                    add(
+                        GeminiPart(
+                            inlineData = GeminiInlineData(
+                                mimeType = turn.mimeType,
+                                data = turn.imageBase64
+                            )
+                        )
+                    )
+                }
+                val promptText = if (cleanText.isNotEmpty()) {
+                    cleanText
+                } else {
+                    "Lihat foto atau screenshot yang kukirim ini, baca seluruh teks dan detail gambarnya, lalu tanggapi langsung sesuai karaktermu."
+                }
+                add(GeminiPart(text = promptText))
+            }
+
+            val normalizedRole = if (turn.role == "model") "model" else "user"
             val last = normalizedContents.lastOrNull()
             if (last != null && last.role == normalizedRole) {
-                val combined = (last.parts.firstOrNull()?.text.orEmpty()) + "\n\n" + cleanText
                 normalizedContents[normalizedContents.lastIndex] = GeminiContent(
                     role = normalizedRole,
-                    parts = listOf(GeminiPart(text = combined))
+                    parts = last.parts + parts
                 )
             } else {
                 normalizedContents.add(
                     GeminiContent(
                         role = normalizedRole,
-                        parts = listOf(GeminiPart(text = cleanText))
+                        parts = parts
                     )
                 )
             }
@@ -106,7 +134,8 @@ class GeminiApiService {
             replyStyle = replyStyle,
             voicePreset = voicePreset,
             voiceStyleDescription = voiceStyleDescription,
-            adultModeEnabled = adultModeEnabled
+            adultModeEnabled = adultModeEnabled,
+            phoneContextSummary = phoneContextSummary
         )
 
         val request = GeminiGenerateRequest(
@@ -152,6 +181,164 @@ class GeminiApiService {
                             }
                         )
                     )
+                }
+            } else {
+                Result.failure(IllegalStateException(buildServerErrorMessage(response, cleanModel)))
+            }
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(mapNetworkException(e), e))
+        }
+    }
+
+    suspend fun generateCharacterPhoneJson(
+        apiKey: String,
+        model: String,
+        characterName: String,
+        systemPrompt: String,
+        voicePreset: VoicePreset,
+        level: Int,
+        loyaltyPercent: Int,
+        isAbsolutelyLoyal: Boolean,
+        allowCheatingScenario: Boolean,
+        randomThirdPartySeed: String,
+        randomVenueSeed: String,
+        recentMessages: List<ChatMessageEntity>
+    ): Result<String> {
+        val trimmedKey = apiKey.trim()
+        if (trimmedKey.isBlank()) {
+            return Result.failure(
+                IllegalStateException("Gemini API Key belum diatur untuk menyinkronkan HP karakter.")
+            )
+        }
+
+        val cleanModel = model.trim()
+            .removePrefix("models/")
+            .ifEmpty { AppSettings.DEFAULT_MODEL }
+        val endpointUrl =
+            "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent"
+
+        val historySnippet = recentMessages.takeLast(15).joinToString("\n") { msg ->
+            val who = if (msg.role == "user") "User" else characterName
+            val imgNote = if (!msg.imagePath.isNullOrBlank()) " [Mengirim Foto/Screenshot]" else ""
+            "$who$imgNote: ${msg.content.take(260)}"
+        }.ifBlank { "(Belum ada percakapan sebelumnya)" }
+
+        val scenarioDirective = when {
+            isAbsolutelyLoyal || !allowCheatingScenario -> """
+                |ATURAN SKENARIO KESETIAAN TINGGI ($loyaltyPercent%):
+                |- Karakter saat ini SETIA dan TIDAK SELINGKUH.
+                |- DILARANG KERAS membuat tanda perselingkuhan, selingkuhan, atau bohong romantis di aplikasi mana pun!
+                |- Echo Chat berisi obrolan rahasia yang positif/wajar (misalnya merencanakan kejutan hadiah/kencan spesial untuk User, atau curhat santai dengan sahabat tentang betapa sayangnya dia ke User).
+                |- Virtual Map, Private Phone, Voice Memo, dan Diary semuanya mencerminkan aktivitas wajar, rasa rindu, atau kejujuran sesuai karakter.
+            """.trimMargin()
+            else -> """
+                |ATURAN SKENARIO RAHASIA / PERSELINGKUHAN DINAMIS (Kesetiaan $loyaltyPercent%):
+                |- Karakter sedang menyembunyikan sesuatu atau berselingkuh secara halus/aktif sesuai kepribadiannya dan konteks 15 pesan terakhir.
+                |- DILARANG KERAS menggunakan nama template "Mr. K" atau lokasi statis "lounge lantai 4".
+                |- Gunakan nama orang ketiga yang natural dan khas Indonesia beserta konteksnya (misal: "$randomThirdPartySeed", atau nama Indonesia realistis lain yang berbeda-beda) serta tempat pertemuan spesifik (misal: "$randomVenueSeed", dll.).
+                |- Buat Echo Chat, log panggilan Private Phone, alasan bohong di Messages, Voice Memo, Diary, Bedside Notes, dan pin Virtual Map saling nyambung dan konsisten!
+            """.trimMargin()
+        }
+
+        val prompt = """
+            |Kamu bertugas membuat simulasi isi HP pribadi karakter AI bernama "$characterName" dalam format JSON VALID.
+            |
+            |DATA KARAKTER:
+            |- Nama: $characterName
+            |- Level Kedekatan: Lv.$level
+            |- Nilai Kesetiaan Terhitung: $loyaltyPercent%
+            |- Gaya Suara: ${voicePreset.label}
+            |- System Prompt / Kepribadian: ${systemPrompt.ifBlank { "Karakter ekspresif yang hangat dan realistis." }}
+            |
+            |15 PESAN TERAKHIR DI RUANG OBROLAN:
+            |$historySnippet
+            |
+            |$scenarioDirective
+            |
+            |TULIS JSON DENGAN SKEMA TEPAT SEPERTI INI (bahasa Indonesia natural, singkat, realistis):
+            |{
+            |  "voiceMemoTitle": "judul file memo misal Memo_Malam.m4a",
+            |  "voiceMemoDuration": "00:24",
+            |  "voiceMemoTranscript": "isi rekaman suara 1-2 kalimat personal karakter",
+            |  "diarySnippet": "cuplikan 1 kalimat diary terbaru",
+            |  "regularMessages": [
+            |    {
+            |      "sender": "nama pengirim",
+            |      "preview": "ringkasan chat",
+            |      "time": "21:15",
+            |      "isSuspicious": false,
+            |      "thread": [
+            |        {"speaker": "nama pengirim", "text": "isi pesan"},
+            |        {"speaker": "$characterName", "text": "balasan karakter"}
+            |      ]
+            |    }
+            |  ],
+            |  "echoSecretChats": [
+            |    {
+            |      "sender": "nama kontak rahasia (JANGAN pakai Mr. K)",
+            |      "preview": "preview chat rahasia",
+            |      "time": "23:12",
+            |      "isSuspicious": ${allowCheatingScenario},
+            |      "thread": [
+            |        {"speaker": "nama kontak", "text": "pesan pertama"},
+            |        {"speaker": "$characterName", "text": "balasan karakter"},
+            |        {"speaker": "nama kontak", "text": "pesan lanjutan"}
+            |      ]
+            |    }
+            |  ],
+            |  "callLogs": [
+            |    {"name": "nama kontak", "phoneNumber": "+62 812-••••-xxxx", "callType": "Keluar", "duration": "08m 15d", "time": "22:40", "isSuspicious": false}
+            |  ],
+            |  "diaryEntries": [
+            |    {"dateLabel": "Hari Ini • 23:35", "mood": "suasana hati", "title": "judul diary", "content": "isi diary 2-3 kalimat yang merujuk obrolan terbaru"}
+            |  ],
+            |  "bedsideNotes": [
+            |    {"title": "judul catatan", "body": "isi poin catatan", "updatedAt": "23:10", "isPinned": true}
+            |  ],
+            |  "mapLocations": [
+            |    {"placeName": "nama lokasi realistis Indonesia (JANGAN pakai lounge lantai 4)", "addressHint": "detail aktivitas", "timeLabel": "Sekarang", "isCurrent": true, "isSuspicious": false}
+            |  ],
+            |  "screenActivities": [
+            |    {"appName": "Nama Aplikasi", "minutesUsed": 85}
+            |  ],
+            |  "contacts": [
+            |    {"name": "nama kontak", "relationTag": "hubungan", "number": "+62 8xx-xxxx-xxxx", "secretNote": "catatan tersembunyi", "isSuspicious": false}
+            |  ],
+            |  "summaryForChatContext": "Ringkasan 3-4 kalimat tentang isi HP saat ini (nama orang yang dihubungi, lokasi di GPS, isi Echo Chat/Diary/Memo, serta kebohongan/kejujuran aktif) agar AI di ruang chat mengingat semuanya."
+            |}
+        """.trimMargin()
+
+        val request = GeminiGenerateRequest(
+            contents = listOf(
+                GeminiContent(
+                    role = "user",
+                    parts = listOf(GeminiPart(text = prompt))
+                )
+            ),
+            generationConfig = GeminiGenerationConfig(
+                temperature = 0.85f,
+                responseMimeType = "application/json"
+            )
+        )
+
+        return try {
+            val response = api.generateContent(
+                fullUrl = endpointUrl,
+                apiKey = trimmedKey,
+                request = request
+            )
+            if (response.isSuccessful) {
+                val rawJson = response.body()?.candidates
+                    ?.firstOrNull()
+                    ?.content
+                    ?.parts
+                    ?.mapNotNull { it.text }
+                    ?.joinToString("")
+                    ?.trim()
+                if (!rawJson.isNullOrBlank()) {
+                    Result.success(rawJson)
+                } else {
+                    Result.failure(IllegalStateException("Gemini tidak mengembalikan JSON HP karakter."))
                 }
             } else {
                 Result.failure(IllegalStateException(buildServerErrorMessage(response, cleanModel)))
@@ -240,7 +427,6 @@ class GeminiApiService {
             }
         }
 
-        // Fallback to Imagen 3 predict endpoint
         val imagenModel = "imagen-3.0-generate-002"
         val imagenUrl =
             "https://generativelanguage.googleapis.com/v1beta/models/$imagenModel:predict"
@@ -280,7 +466,7 @@ class GeminiApiService {
             apiKey = apiKey,
             model = model,
             systemPrompt = "Jawab sangat singkat dalam satu kalimat: Halo, koneksi berhasil.",
-            messages = listOf("user" to "Halo"),
+            messages = listOf(ChatTurnInput(role = "user", text = "Halo")),
             temperature = 0.2f,
             replyStyle = ReplyStyle.SHORT
         )
@@ -291,7 +477,8 @@ class GeminiApiService {
         replyStyle: ReplyStyle,
         voicePreset: VoicePreset = VoicePreset.MANJA_LEMBUT,
         voiceStyleDescription: String = "",
-        adultModeEnabled: Boolean = false
+        adultModeEnabled: Boolean = false,
+        phoneContextSummary: String? = null
     ): String {
         val lengthDirective = when (replyStyle) {
             ReplyStyle.SHORT ->
@@ -317,6 +504,14 @@ class GeminiApiService {
             "MODE AMAN: Jaga percakapan tetap sopan, hangat, dan ramah."
         }
 
+        val visionDirective =
+            "KEMAMPUAN VISION / FOTO: Jika pengguna mengirim foto atau screenshot (misalnya bukti chat rahasia, log panggilan, atau isi HP), " +
+                "baca dengan cermat semua nama, jam, lokasi, dan teks pada gambar tersebut. Bereaksilah secara langsung (panik, mengelak, membela diri, terkejut, atau mengaku) sesuai kepribadianmu dan fakta di screenshot itu."
+
+        val phoneMemoryBlock = phoneContextSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { summary ->
+            "\n\nKONDISI ISI HP PRIBADIMU SAAT INI (SINKRONISASI DUA ARA — INGAT DETAIL INI JIKA DITANYA/DITUDUH USER):\n$summary"
+        }.orEmpty()
+
         val formatRules = """
             |ATURAN FORMAT WAJIB (PATUHI 100%):
             |1. Setiap tindakan, gerakan tubuh, atau ekspresi wajah WAJIB ditulis di dalam tanda bintang tunggal *seperti ini*.
@@ -325,13 +520,14 @@ class GeminiApiService {
             |4. $lengthDirective
             |5. $voiceDirective
             |6. $maturityDirective
+            |7. $visionDirective
         """.trimMargin()
 
         val cleanPersona = characterPrompt.trim()
         return if (cleanPersona.isNotEmpty()) {
-            "$cleanPersona\n\n$formatRules"
+            "$cleanPersona\n\n$formatRules$phoneMemoryBlock"
         } else {
-            formatRules
+            "$formatRules$phoneMemoryBlock"
         }
     }
 

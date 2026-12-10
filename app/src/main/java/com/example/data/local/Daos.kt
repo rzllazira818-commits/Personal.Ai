@@ -37,6 +37,16 @@ interface CharacterDao {
         updatedAt: Long
     )
 
+    @Query(
+        "UPDATE characters SET phoneStateJson = :phoneStateJson, phoneSummary = :phoneSummary, updatedAt = :updatedAt WHERE id = :id"
+    )
+    suspend fun updatePhoneSyncState(
+        id: String,
+        phoneStateJson: String?,
+        phoneSummary: String?,
+        updatedAt: Long
+    )
+
     @Query("DELETE FROM characters WHERE id = :id")
     suspend fun deleteCharacterById(id: String)
 }
@@ -57,6 +67,9 @@ interface ChatMessageDao {
 
     @Query("UPDATE chat_messages SET content = :content WHERE id = :messageId")
     suspend fun updateMessageContent(messageId: Long, content: String)
+
+    @Query("SELECT * FROM chat_messages WHERE id = :messageId LIMIT 1")
+    suspend fun getMessageByIdOnce(messageId: Long): ChatMessageEntity?
 
     @Query("DELETE FROM chat_messages WHERE id = :messageId")
     suspend fun deleteMessageById(messageId: Long)

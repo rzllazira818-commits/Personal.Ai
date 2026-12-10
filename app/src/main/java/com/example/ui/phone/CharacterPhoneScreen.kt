@@ -2,6 +2,7 @@ package com.example.ui.phone
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueryStats
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -165,13 +168,92 @@ fun CharacterPhoneScreen(
                     .navigationBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Simulated Phone OS Status Bar + Exit to Chat Button
+                // Simulated Phone OS Status Bar + Exit to Chat + Refresh AI Sync Button
                 PhoneTopStatusBar(
                     characterName = character.name,
                     batteryPercent = phoneData.batteryPercent,
                     signalLabel = phoneData.signalLabel,
+                    isSyncing = uiState.isSyncing,
+                    onRefreshPhone = viewModel::refreshPhoneWithAi,
                     onExitPhone = onNavigateBack
                 )
+
+                AnimatedVisibility(visible = uiState.isSyncing) {
+                    Surface(
+                        color = Color(0x990F172A),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color(0x6638BDF8)),
+                        modifier = Modifier
+                            .widthIn(max = 600.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .testTag("phone_syncing_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = Color(0xFF38BDF8)
+                            )
+                            Text(
+                                text = "Menyinkronkan isi HP ${character.name} dengan riwayat obrolan…",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFE2E8F0)
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = !uiState.isSyncing && uiState.syncError != null) {
+                    uiState.syncError?.let { err ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .widthIn(max = 600.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .testTag("phone_sync_error_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = viewModel::refreshPhoneWithAi,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Ulangi",
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                TextButton(
+                                    onClick = viewModel::dismissSyncError,
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Tutup",
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 val activeApp = uiState.activeApp
                 if (activeApp != null) {
@@ -267,6 +349,8 @@ private fun PhoneTopStatusBar(
     characterName: String,
     batteryPercent: Int,
     signalLabel: String,
+    isSyncing: Boolean,
+    onRefreshPhone: () -> Unit,
     onExitPhone: () -> Unit
 ) {
     val timeNow = remember {
@@ -279,7 +363,10 @@ private fun PhoneTopStatusBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
             IconButton(
                 onClick = onExitPhone,
                 modifier = Modifier.testTag("close_character_phone_button")
@@ -294,7 +381,9 @@ private fun PhoneTopStatusBar(
                 Text(
                     text = "HP Pribadi $characterName",
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "$timeNow • $signalLabel",
@@ -304,34 +393,59 @@ private fun PhoneTopStatusBar(
             }
         }
 
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = Color(0x660F172A),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color(0x660F172A),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.SignalCellularAlt,
-                    contentDescription = null,
-                    tint = Color(0xFF34D399),
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Icon(
-                    imageVector = Icons.Rounded.BatteryChargingFull,
-                    contentDescription = null,
-                    tint = Color(0xFF38BDF8),
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(
-                    text = "$batteryPercent%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SignalCellularAlt,
+                        contentDescription = null,
+                        tint = Color(0xFF34D399),
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.BatteryChargingFull,
+                        contentDescription = null,
+                        tint = Color(0xFF38BDF8),
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = "$batteryPercent%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onRefreshPhone,
+                enabled = !isSyncing,
+                modifier = Modifier.testTag("refresh_character_phone_button")
+            ) {
+                if (isSyncing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color(0xFF38BDF8)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Segarkan dan sinkronkan ulang isi HP",
+                        tint = Color.White
+                    )
+                }
             }
         }
     }
@@ -491,6 +605,7 @@ private fun PhoneHomePageOne(
                 appId = PhoneAppId.MESSAGES,
                 icon = Icons.Rounded.ChatBubble,
                 color = Color(0xFF38BDF8),
+                badgeCount = phoneData.badgeCountFor(PhoneAppId.MESSAGES),
                 onClick = { onOpenApp(PhoneAppId.MESSAGES) },
                 modifier = Modifier.weight(1f)
             )
@@ -498,6 +613,7 @@ private fun PhoneHomePageOne(
                 appId = PhoneAppId.ECHO_CHAT,
                 icon = Icons.Rounded.Lock,
                 color = Color(0xFFF472B6),
+                badgeCount = phoneData.badgeCountFor(PhoneAppId.ECHO_CHAT),
                 onClick = { onOpenApp(PhoneAppId.ECHO_CHAT) },
                 modifier = Modifier.weight(1f)
             )
@@ -505,6 +621,7 @@ private fun PhoneHomePageOne(
                 appId = PhoneAppId.PRIVATE_ALBUM,
                 icon = Icons.Rounded.PhotoLibrary,
                 color = Color(0xFFA78BFA),
+                badgeCount = phoneData.badgeCountFor(PhoneAppId.PRIVATE_ALBUM),
                 onClick = { onOpenApp(PhoneAppId.PRIVATE_ALBUM) },
                 modifier = Modifier.weight(1f)
             )
@@ -512,6 +629,7 @@ private fun PhoneHomePageOne(
                 appId = PhoneAppId.PRIVATE_PHONE,
                 icon = Icons.Rounded.Call,
                 color = Color(0xFF34D399),
+                badgeCount = phoneData.badgeCountFor(PhoneAppId.PRIVATE_PHONE),
                 onClick = { onOpenApp(PhoneAppId.PRIVATE_PHONE) },
                 modifier = Modifier.weight(1f)
             )
@@ -701,6 +819,7 @@ private fun PhoneAppIconTile(
     appId: PhoneAppId,
     icon: ImageVector,
     color: Color,
+    badgeCount: Int = 0,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -728,7 +847,7 @@ private fun PhoneAppIconTile(
                     )
                 }
             }
-            if (appId.badgeCount > 0) {
+            if (badgeCount > 0) {
                 Box(
                     modifier = Modifier
                         .size(18.dp)
@@ -737,7 +856,7 @@ private fun PhoneAppIconTile(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = appId.badgeCount.toString(),
+                        text = badgeCount.toString(),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = Color.White
                     )

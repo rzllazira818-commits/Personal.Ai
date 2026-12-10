@@ -65,6 +65,8 @@ data class CharacterEntity(
     val exp: Int = 0,
     val level: Int = 1,
     val gachaTickets: Int = 3,
+    val phoneStateJson: String? = null,
+    val phoneSummary: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
@@ -86,6 +88,7 @@ data class ChatMessageEntity(
     val characterId: String,
     val role: String, // "user" or "model"
     val content: String,
+    val imagePath: String? = null,
     val timestamp: Long = System.currentTimeMillis(),
     val isGreeting: Boolean = false
 )

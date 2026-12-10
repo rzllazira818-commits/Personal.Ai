@@ -10,6 +10,7 @@ import com.example.data.local.GachaCardEntity
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.ReplyStyle
 import com.example.data.repository.PersonaRepository
+import java.io.File
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,6 +26,7 @@ data class ChatUiState(
     val messages: List<ChatMessageEntity> = emptyList(),
     val gachaCards: List<GachaCardEntity> = emptyList(),
     val inputText: String = "",
+    val pendingImagePath: String? = null,
     val isTyping: Boolean = false,
     val isApiKeyConfigured: Boolean = false,
     val modelName: String = AppSettings.DEFAULT_MODEL,
@@ -53,6 +55,7 @@ class ChatViewModel(
 ) : ViewModel() {
 
     private val inputTextFlow = MutableStateFlow("")
+    private val pendingImagePathFlow = MutableStateFlow<String?>(null)
     private val isTypingFlow = MutableStateFlow(false)
     private val errorMessageFlow = MutableStateFlow<String?>(null)
     private val editingMessageFlow = MutableStateFlow<ChatMessageEntity?>(null)
@@ -82,21 +85,23 @@ class ChatViewModel(
 
     private val inputStateFlow = combine(
         inputTextFlow,
+        pendingImagePathFlow,
         isTypingFlow
-    ) { input, isTyping ->
-        input to isTyping
+    ) { input, pendingImage, isTyping ->
+        Triple(input, pendingImage, isTyping)
     }
 
     val uiState: StateFlow<ChatUiState> = combine(
         chatDataFlow,
         inputStateFlow,
         modalStateFlow
-    ) { bundle, (input, isTyping), modals ->
+    ) { bundle, (input, pendingImage, isTyping), modals ->
         ChatUiState(
             character = bundle.character,
             messages = bundle.messages,
             gachaCards = bundle.cards,
             inputText = input,
+            pendingImagePath = pendingImage,
             isTyping = isTyping,
             isApiKeyConfigured = bundle.settings.apiKey.isNotBlank(),
             modelName = bundle.settings.modelName,
@@ -122,6 +127,29 @@ class ChatViewModel(
 
     fun onInputChange(text: String) {
         inputTextFlow.value = text
+    }
+
+    fun attachImageFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = repository.saveChatImageFromUri(uri)
+            if (savedPath != null) {
+                pendingImagePathFlow.value?.let { oldPath ->
+                    if (oldPath != savedPath) {
+                        runCatching { File(oldPath).delete() }
+                    }
+                }
+                pendingImagePathFlow.value = savedPath
+            } else {
+                _events.emit(ChatEvent.ShowSnackbar("Gagal memuat gambar dari galeri."))
+            }
+        }
+    }
+
+    fun removePendingImage() {
+        pendingImagePathFlow.value?.let { oldPath ->
+            runCatching { File(oldPath).delete() }
+        }
+        pendingImagePathFlow.value = null
     }
 
     fun dismissError() {
@@ -178,14 +206,16 @@ class ChatViewModel(
 
     fun sendMessage() {
         val text = inputTextFlow.value.trim()
-        if (text.isEmpty() || isTypingFlow.value) return
+        val imagePath = pendingImagePathFlow.value
+        if ((text.isEmpty() && imagePath.isNullOrBlank()) || isTypingFlow.value) return
 
         inputTextFlow.value = ""
+        pendingImagePathFlow.value = null
         errorMessageFlow.value = null
         isTypingFlow.value = true
 
         viewModelScope.launch {
-            val result = repository.sendMessageAndGetReply(characterId, text)
+            val result = repository.sendMessageAndGetReply(characterId, text, imagePath)
             isTypingFlow.value = false
             result.fold(
                 onSuccess = { outcome ->

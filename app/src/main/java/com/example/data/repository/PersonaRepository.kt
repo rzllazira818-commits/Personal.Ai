@@ -18,7 +18,9 @@ import com.example.data.local.VoicePreset
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.ReplyStyle
 import com.example.data.preferences.SettingsDataStore
+import com.example.data.remote.ChatTurnInput
 import com.example.data.remote.GeminiApiService
+import com.example.ui.phone.CharacterPhoneGenerator
 import java.io.File
 import java.util.UUID
 import kotlin.random.Random
@@ -60,9 +62,16 @@ class PersonaRepository(
         characters.map { char ->
             val msgs = grouped[char.id].orEmpty()
             val lastMsg = msgs.lastOrNull()
+            val preview = when {
+                lastMsg == null -> char.greeting.takeIf { it.isNotBlank() }
+                lastMsg.content.isNotBlank() && !lastMsg.imagePath.isNullOrBlank() ->
+                    "[Foto] ${lastMsg.content}"
+                !lastMsg.imagePath.isNullOrBlank() -> "[Mengirim Foto / Screenshot]"
+                else -> lastMsg.content
+            }
             CharacterSummary(
                 character = char,
-                lastMessage = lastMsg?.content ?: char.greeting.takeIf { it.isNotBlank() },
+                lastMessage = preview,
                 lastMessageRole = lastMsg?.role,
                 messageCount = msgs.size,
                 lastActivityAt = lastMsg?.timestamp ?: char.updatedAt
@@ -96,6 +105,9 @@ class PersonaRepository(
 
     suspend fun saveGachaPoolCardFromUri(uri: Uri): String? =
         avatarStorageHelper.saveGachaPoolCardFromUri(uri)
+
+    suspend fun saveChatImageFromUri(uri: Uri): String? =
+        avatarStorageHelper.saveChatImageFromUri(uri)
 
     suspend fun updateCharacterWallpaper(characterId: String, wallpaperPath: String?) {
         characterDao.updateWallpaper(
@@ -146,6 +158,8 @@ class PersonaRepository(
         }
 
         val resolvedWallpaper = wallpaperPath ?: existing?.wallpaperPath ?: avatarPath
+        val cleanPrompt = systemPrompt.trim()
+        val promptUnchanged = existing != null && existing.systemPrompt.trim() == cleanPrompt
 
         val entity = CharacterEntity(
             id = characterId,
@@ -154,7 +168,7 @@ class PersonaRepository(
             wallpaperPath = resolvedWallpaper,
             accentColorHex = accentColorHex,
             greeting = greeting.trim(),
-            systemPrompt = systemPrompt.trim(),
+            systemPrompt = cleanPrompt,
             voicePreset = voicePreset,
             voicePitch = voicePitch.coerceIn(0.6f, 1.5f),
             voiceSpeed = voiceSpeed.coerceIn(0.65f, 1.45f),
@@ -162,6 +176,8 @@ class PersonaRepository(
             exp = existing?.exp ?: 0,
             level = existing?.level ?: 1,
             gachaTickets = existing?.gachaTickets ?: 3,
+            phoneStateJson = if (promptUnchanged) existing?.phoneStateJson else null,
+            phoneSummary = if (promptUnchanged) existing?.phoneSummary else null,
             createdAt = existing?.createdAt ?: now,
             updatedAt = now
         )
@@ -209,19 +225,23 @@ class PersonaRepository(
         val existing = characterDao.getCharacterByIdOnce(characterId)
         val cards = gachaCardDao.getCardsForCharacterOnce(characterId)
         val poolCards = gachaPoolCardDao.getPoolForCharacterOnce(characterId)
+        val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
         avatarStorageHelper.deleteManagedFile(existing?.avatarPath)
         avatarStorageHelper.deleteManagedFile(existing?.wallpaperPath)
         cards.forEach { avatarStorageHelper.deleteManagedFile(it.imagePath) }
         poolCards.forEach { avatarStorageHelper.deleteManagedFile(it.imagePath) }
+        messages.forEach { avatarStorageHelper.deleteManagedFile(it.imagePath) }
         characterDao.deleteCharacterById(characterId)
     }
 
     suspend fun sendMessageAndGetReply(
         characterId: String,
-        userText: String
+        userText: String,
+        imagePath: String? = null
     ): Result<SendReplyOutcome> {
         val cleanText = userText.trim()
-        if (cleanText.isEmpty()) return Result.success(SendReplyOutcome())
+        val hasImage = !imagePath.isNullOrBlank()
+        if (cleanText.isEmpty() && !hasImage) return Result.success(SendReplyOutcome())
 
         val character = characterDao.getCharacterByIdOnce(characterId)
             ?: return Result.failure(IllegalStateException("Karakter tidak ditemukan."))
@@ -233,6 +253,7 @@ class PersonaRepository(
                 characterId = characterId,
                 role = "user",
                 content = cleanText,
+                imagePath = imagePath,
                 timestamp = now,
                 isGreeting = false
             )
@@ -240,19 +261,20 @@ class PersonaRepository(
 
         val outcome = awardAffinityExp(character, now)
 
-        val history = chatMessageDao.getMessagesForCharacterOnce(characterId)
-            .map { it.role to it.content }
+        val rawHistory = chatMessageDao.getMessagesForCharacterOnce(characterId)
+        val turnInputs = buildChatTurnInputs(rawHistory)
 
         val replyResult = geminiApiService.sendConversation(
             apiKey = settings.apiKey,
             model = settings.modelName,
             systemPrompt = character.systemPrompt,
-            messages = history,
+            messages = turnInputs,
             temperature = settings.temperature,
             replyStyle = settings.replyStyle,
             voicePreset = VoicePreset.fromStored(character.voicePreset),
             voiceStyleDescription = character.voiceStyleDescription,
-            adultModeEnabled = settings.adultModeEnabled
+            adultModeEnabled = settings.adultModeEnabled,
+            phoneContextSummary = character.phoneSummary
         )
 
         return replyResult.fold(
@@ -274,6 +296,35 @@ class PersonaRepository(
                 Result.failure(err)
             }
         )
+    }
+
+    private suspend fun buildChatTurnInputs(history: List<ChatMessageEntity>): List<ChatTurnInput> {
+        val imageIdsToEncode = history
+            .filter { !it.imagePath.isNullOrBlank() }
+            .takeLast(3)
+            .map { it.id }
+            .toSet()
+
+        return history.map { msg ->
+            val shouldAttachImage = msg.id in imageIdsToEncode && !msg.imagePath.isNullOrBlank()
+            val encodedBase64 = if (shouldAttachImage) {
+                avatarStorageHelper.encodeAvatarToBase64(msg.imagePath)
+            } else {
+                null
+            }
+            val text = when {
+                msg.content.isNotBlank() -> msg.content
+                encodedBase64 != null -> ""
+                !msg.imagePath.isNullOrBlank() -> "[Pengguna mengirim foto/screenshot]"
+                else -> ""
+            }
+            ChatTurnInput(
+                role = msg.role,
+                text = text,
+                imageBase64 = encodedBase64,
+                mimeType = "image/jpeg"
+            )
+        }
     }
 
     private suspend fun awardAffinityExp(
@@ -305,20 +356,21 @@ class PersonaRepository(
         val character = characterDao.getCharacterByIdOnce(characterId)
             ?: return Result.failure(IllegalStateException("Karakter tidak ditemukan."))
         val settings = settingsDataStore.getSettingsOnce()
-        val history = chatMessageDao.getMessagesForCharacterOnce(characterId)
-            .map { it.role to it.content }
-        if (history.isEmpty()) return Result.success(Unit)
+        val rawHistory = chatMessageDao.getMessagesForCharacterOnce(characterId)
+        if (rawHistory.isEmpty()) return Result.success(Unit)
+        val turnInputs = buildChatTurnInputs(rawHistory)
 
         val replyResult = geminiApiService.sendConversation(
             apiKey = settings.apiKey,
             model = settings.modelName,
             systemPrompt = character.systemPrompt,
-            messages = history,
+            messages = turnInputs,
             temperature = settings.temperature,
             replyStyle = settings.replyStyle,
             voicePreset = VoicePreset.fromStored(character.voicePreset),
             voiceStyleDescription = character.voiceStyleDescription,
-            adultModeEnabled = settings.adultModeEnabled
+            adultModeEnabled = settings.adultModeEnabled,
+            phoneContextSummary = character.phoneSummary
         )
 
         return replyResult.fold(
@@ -337,6 +389,92 @@ class PersonaRepository(
                 Result.success(Unit)
             },
             onFailure = { err -> Result.failure(err) }
+        )
+    }
+
+    suspend fun syncCharacterPhoneWithAi(characterId: String): Result<Unit> {
+        val character = characterDao.getCharacterByIdOnce(characterId)
+            ?: return Result.failure(IllegalStateException("Karakter tidak ditemukan."))
+        val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
+        val unlockedCards = gachaCardDao.getCardsForCharacterOnce(characterId)
+        val poolCards = gachaPoolCardDao.getPoolForCharacterOnce(characterId)
+        val settings = settingsDataStore.getSettingsOnce()
+
+        val loyaltyProfile = CharacterPhoneGenerator.computeLoyaltyProfile(character, messages)
+        val randomThirdParty = CharacterPhoneGenerator.pickRandomThirdParty(character.name)
+        val randomVenue = CharacterPhoneGenerator.pickRandomVenue()
+
+        val aiResult = geminiApiService.generateCharacterPhoneJson(
+            apiKey = settings.apiKey,
+            model = settings.modelName,
+            characterName = character.name,
+            systemPrompt = character.systemPrompt,
+            voicePreset = VoicePreset.fromStored(character.voicePreset),
+            level = character.level,
+            loyaltyPercent = loyaltyProfile.percent,
+            isAbsolutelyLoyal = loyaltyProfile.isAbsolutelyLoyal,
+            allowCheatingScenario = loyaltyProfile.allowCheatingScenario,
+            randomThirdPartySeed = randomThirdParty,
+            randomVenueSeed = randomVenue,
+            recentMessages = messages
+        )
+
+        return aiResult.fold(
+            onSuccess = { rawJson ->
+                val parsed = CharacterPhoneGenerator.parseAiPhoneJson(
+                    rawJson = rawJson,
+                    character = character,
+                    unlockedCards = unlockedCards,
+                    poolCards = poolCards,
+                    loyaltyProfile = loyaltyProfile
+                )
+                if (parsed != null) {
+                    val (_, summary) = parsed
+                    characterDao.updatePhoneSyncState(
+                        id = characterId,
+                        phoneStateJson = rawJson,
+                        phoneSummary = summary,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    Result.success(Unit)
+                } else {
+                    val fallbackData = CharacterPhoneGenerator.generateDynamicFallback(
+                        character = character,
+                        messages = messages,
+                        unlockedCards = unlockedCards,
+                        poolCards = poolCards,
+                        loyaltyProfile = loyaltyProfile
+                    )
+                    val fallbackSummary = CharacterPhoneGenerator.buildSummaryFromPhoneData(fallbackData)
+                    characterDao.updatePhoneSyncState(
+                        id = characterId,
+                        phoneStateJson = null,
+                        phoneSummary = fallbackSummary,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                    Result.failure(IllegalStateException("Format JSON HP dari AI kurang lengkap, menampilkan data adaptif lokal."))
+                }
+            },
+            onFailure = { err ->
+                // Even if offline or API key missing, keep loyalty & summary synced with current fallback
+                if (character.phoneSummary.isNullOrBlank()) {
+                    val fallbackData = CharacterPhoneGenerator.generateDynamicFallback(
+                        character = character,
+                        messages = messages,
+                        unlockedCards = unlockedCards,
+                        poolCards = poolCards,
+                        loyaltyProfile = loyaltyProfile
+                    )
+                    val fallbackSummary = CharacterPhoneGenerator.buildSummaryFromPhoneData(fallbackData)
+                    characterDao.updatePhoneSyncState(
+                        id = characterId,
+                        phoneStateJson = character.phoneStateJson,
+                        phoneSummary = fallbackSummary,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                }
+                Result.failure(err)
+            }
         )
     }
 
@@ -454,12 +592,16 @@ class PersonaRepository(
     }
 
     suspend fun deleteLastMessage(characterId: String, messageId: Long) {
+        val target = chatMessageDao.getMessageByIdOnce(messageId)
+        avatarStorageHelper.deleteManagedFile(target?.imagePath)
         chatMessageDao.deleteMessageById(messageId)
         characterDao.touchCharacter(characterId, System.currentTimeMillis())
     }
 
     suspend fun resetConversation(characterId: String) {
         val character = characterDao.getCharacterByIdOnce(characterId) ?: return
+        val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
+        messages.forEach { avatarStorageHelper.deleteManagedFile(it.imagePath) }
         chatMessageDao.deleteAllMessagesForCharacter(characterId)
         val now = System.currentTimeMillis()
         if (character.greeting.isNotBlank()) {
@@ -473,7 +615,7 @@ class PersonaRepository(
                 )
             )
         }
-        characterDao.touchCharacter(characterId, now)
+        characterDao.updatePhoneSyncState(characterId, null, null, now)
     }
 
     suspend fun saveApiKey(apiKey: String) = settingsDataStore.saveApiKey(apiKey)

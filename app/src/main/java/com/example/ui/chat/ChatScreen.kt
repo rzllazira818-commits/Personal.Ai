@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -43,6 +44,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileUpload
@@ -102,6 +105,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -132,6 +137,7 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     var menuExpanded by remember { mutableStateOf(false) }
+    var previewImagePath by remember { mutableStateOf<String?>(null) }
 
     val context = LocalContext.current
     val voiceManager = remember(context) { VoiceTtsManager(context) }
@@ -156,6 +162,14 @@ fun ChatScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.pickWallpaperFromGallery(uri)
+        }
+    }
+
+    val chatPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.attachImageFromUri(uri)
         }
     }
 
@@ -439,9 +453,16 @@ fun ChatScreen(
             bottomBar = {
                 ChatComposerBar(
                     inputText = uiState.inputText,
+                    pendingImagePath = uiState.pendingImagePath,
                     characterName = character?.name ?: "karakter",
                     isTyping = uiState.isTyping,
                     onInputChange = viewModel::onInputChange,
+                    onAttachPhoto = {
+                        chatPhotoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    onRemovePendingImage = viewModel::removePendingImage,
                     onSend = viewModel::sendMessage
                 )
             }
@@ -597,6 +618,7 @@ fun ChatScreen(
                                             speed = character?.voiceSpeed ?: 1.0f
                                         )
                                     },
+                                    onImageClick = { path -> previewImagePath = path },
                                     showLastMessageActions = isLast && !uiState.isTyping,
                                     onEditLastMessage = viewModel::requestEditLastMessage,
                                     onDeleteLastMessage = viewModel::requestDeleteLastMessage
@@ -782,6 +804,50 @@ fun ChatScreen(
             }
         )
     }
+
+    // Fullscreen Image Preview Dialog
+    previewImagePath?.let { imgPath ->
+        Dialog(
+            onDismissRequest = { previewImagePath = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xEE050811))
+                    .clickable { previewImagePath = null },
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(File(imgPath))
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = "Pratinjau foto obrolan",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp)
+                )
+                IconButton(
+                    onClick = { previewImagePath = null },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(20.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xAA0F172A))
+                        .testTag("close_chat_image_preview_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Tutup pratinjau foto",
+                        tint = Color.White
+                    )
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -929,10 +995,12 @@ private fun ChatMessageBubble(
     accentColor: Color,
     isSpeakingThis: Boolean,
     onToggleSpeak: () -> Unit,
+    onImageClick: (String) -> Unit,
     showLastMessageActions: Boolean,
     onEditLastMessage: () -> Unit,
     onDeleteLastMessage: () -> Unit
 ) {
+    val context = LocalContext.current
     val isUser = message.role == "user"
     val timeText = remember(message.timestamp) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(message.timestamp))
@@ -943,6 +1011,9 @@ private fun ChatMessageBubble(
             actionColor = Color(0xFF94A3B8),
             dialogueColor = if (isUser) Color(0xFFE0F2FE) else Color(0xFFF8FAFC)
         )
+    }
+    val imageFile = remember(message.imagePath) {
+        message.imagePath?.takeIf { it.isNotBlank() && File(it).exists() }?.let { File(it) }
     }
 
     Column(
@@ -999,10 +1070,37 @@ private fun ChatMessageBubble(
                         )
                     }
 
-                    Text(
-                        text = formattedText,
-                        style = MaterialTheme.typography.bodyLarge
-                    )
+                    if (imageFile != null) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(imageFile)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = "Foto terlampir dalam obrolan",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp, max = 240.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(
+                                    width = 1.dp,
+                                    color = Color.White.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable { onImageClick(imageFile.absolutePath) }
+                                .testTag("chat_message_image_${message.id}")
+                        )
+                        if (message.content.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
+
+                    if (message.content.isNotBlank()) {
+                        Text(
+                            text = formattedText,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(6.dp))
 
@@ -1199,11 +1297,19 @@ private fun TypingIndicatorBubble(
 @Composable
 private fun ChatComposerBar(
     inputText: String,
+    pendingImagePath: String?,
     characterName: String,
     isTyping: Boolean,
     onInputChange: (String) -> Unit,
+    onAttachPhoto: () -> Unit,
+    onRemovePendingImage: () -> Unit,
     onSend: () -> Unit
 ) {
+    val context = LocalContext.current
+    val pendingFile = remember(pendingImagePath) {
+        pendingImagePath?.takeIf { it.isNotBlank() && File(it).exists() }?.let { File(it) }
+    }
+
     Surface(
         color = Color(0xCC090D16),
         tonalElevation = 0.dp,
@@ -1222,57 +1328,134 @@ private fun ChatComposerBar(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .widthIn(max = 760.dp)
                     .fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = onInputChange,
-                    placeholder = {
-                        Text(
-                            text = "Kirim pesan ke $characterName…",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = Color(0xFF94A3B8)
-                        )
-                    },
-                    maxLines = 5,
-                    shape = RoundedCornerShape(24.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color(0xB3172033),
-                        unfocusedContainerColor = Color(0x99172033),
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("chat_message_input")
-                )
+                AnimatedVisibility(visible = pendingFile != null) {
+                    pendingFile?.let { file ->
+                        Surface(
+                            color = Color(0xB3172033),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(file)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = "Pratinjau lampiran foto",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(58.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Foto / Screenshot siap dikirim",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Karakter akan membaca detail gambar saat pesan dikirim.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF94A3B8),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onRemovePendingImage,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("chat_remove_pending_image_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Hapus lampiran foto",
+                                        tint = Color(0xFFCBD5E1)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
-                val canSend = inputText.trim().isNotEmpty() && !isTyping
-                IconButton(
-                    onClick = onSend,
-                    enabled = canSend,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        disabledContainerColor = Color(0x80172033),
-                        disabledContentColor = Color(0xFF64748B)
-                    ),
-                    modifier = Modifier
-                        .size(50.dp)
-                        .testTag("send_message_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "Kirim pesan"
+                    IconButton(
+                        onClick = onAttachPhoto,
+                        enabled = !isTyping,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = Color(0xB3172033),
+                            contentColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier
+                            .size(50.dp)
+                            .testTag("chat_attach_photo_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AddPhotoAlternate,
+                            contentDescription = "Pilih foto atau screenshot dari galeri"
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = onInputChange,
+                        placeholder = {
+                            Text(
+                                text = "Kirim pesan ke $characterName…",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = Color(0xFF94A3B8)
+                            )
+                        },
+                        maxLines = 5,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color(0xB3172033),
+                            unfocusedContainerColor = Color(0x99172033),
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.18f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("chat_message_input")
                     )
+
+                    val canSend = (inputText.trim().isNotEmpty() || pendingFile != null) && !isTyping
+                    IconButton(
+                        onClick = onSend,
+                        enabled = canSend,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = Color(0x80172033),
+                            disabledContentColor = Color(0xFF64748B)
+                        ),
+                        modifier = Modifier
+                            .size(50.dp)
+                            .testTag("send_message_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = "Kirim pesan"
+                        )
+                    }
                 }
             }
         }

@@ -39,6 +39,9 @@ class AvatarStorageHelper(private val context: Context) {
     suspend fun saveGachaPoolCardBase64(base64String: String): String? =
         saveImageFromBase64(base64String, folder = "gacha_pool", maxDim = 1024)
 
+    suspend fun saveChatImageFromUri(uri: Uri): String? =
+        saveImageFromUri(uri, folder = "chat_images", maxDim = 1024)
+
     suspend fun copyPoolCardToUnlockedCollection(sourcePath: String): String? =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -86,7 +89,7 @@ class AvatarStorageHelper(private val context: Context) {
         runCatching {
             val file = File(path)
             val parentName = file.parentFile?.name
-            if (file.exists() && parentName in setOf("avatars", "wallpapers", "gacha_cards", "gacha_pool")) {
+            if (file.exists() && parentName in setOf("avatars", "wallpapers", "gacha_cards", "gacha_pool", "chat_images")) {
                 file.delete()
             }
         }
