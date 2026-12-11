@@ -73,7 +73,7 @@ object DiamondEconomy {
     val TOP_UP_PACKAGES = listOf(
         TopUpPackage(
             id = "pack_1",
-            priceLabel = "$1",
+            priceLabel = "Rp 15.000",
             cendolCount = 3,
             diamonds = 240,
             title = "240 Diamond",
@@ -81,7 +81,7 @@ object DiamondEconomy {
         ),
         TopUpPackage(
             id = "pack_3",
-            priceLabel = "$3",
+            priceLabel = "Rp 45.000",
             cendolCount = 9,
             diamonds = 820,
             title = "820 Diamond",
@@ -89,7 +89,7 @@ object DiamondEconomy {
         ),
         TopUpPackage(
             id = "pack_5",
-            priceLabel = "$5",
+            priceLabel = "Rp 75.000",
             cendolCount = 15,
             diamonds = 1500,
             title = "1.500 Diamond",
@@ -206,7 +206,7 @@ data class AppSettings(
         get() = isOwnerAccount || isVipUnlocked
 
     val isEnergyCooldownActive: Boolean
-        get() = !isOwnerAccount && energyCooldownUntilMillis > System.currentTimeMillis() && sessionEnergyRemaining <= 0
+        get() = !isOwnerAccount && !isVipUnlocked && energyCooldownUntilMillis > System.currentTimeMillis() && sessionEnergyRemaining <= 0
 
     val claimableDailyRewardsCount: Int
         get() {
@@ -295,11 +295,12 @@ class SettingsDataStore(private val context: Context) {
             (prefs[keyAdultMode] ?: false) && hasAdultPass
         }
 
+        val hasVipOrOwnerPrivilege = ownerBypass || vipUnlocked
         val rawCooldownUntil = prefs[keyEnergyCooldownUntil] ?: 0L
         val rawEnergy = prefs[keySessionEnergy] ?: DiamondEconomy.MAX_SESSION_ENERGY
         val effectiveEnergy: Int
         val effectiveCooldownUntil: Long
-        if (ownerBypass) {
+        if (hasVipOrOwnerPrivilege) {
             effectiveEnergy = DiamondEconomy.MAX_SESSION_ENERGY
             effectiveCooldownUntil = 0L
         } else if (rawCooldownUntil in 1L..now) {
@@ -311,7 +312,7 @@ class SettingsDataStore(private val context: Context) {
         }
 
         val storedDiamonds = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
-        val effectiveDiamonds = if (ownerBypass) {
+        val effectiveDiamonds = if (hasVipOrOwnerPrivilege) {
             maxOf(storedDiamonds, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
         } else {
             storedDiamonds
@@ -709,8 +710,8 @@ class SettingsDataStore(private val context: Context) {
 
         context.settingsDataStore.edit { prefs ->
             syncOwnerPrefsIfMatched(prefs)
-            if (isOwnerPrefs(prefs)) {
-                newBalance = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
+            if (isOwnerPrefs(prefs) || (prefs[keyVipUnlocked] == true)) {
+                newBalance = maxOf(prefs[keyDiamondBalance] ?: 0, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
                 return@edit
             }
             currentBalance = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
@@ -740,7 +741,7 @@ class SettingsDataStore(private val context: Context) {
 
         context.settingsDataStore.edit { prefs ->
             syncOwnerPrefsIfMatched(prefs)
-            if (isOwnerPrefs(prefs)) {
+            if (isOwnerPrefs(prefs) || (prefs[keyVipUnlocked] == true)) {
                 remainingAfter = DiamondEconomy.MAX_SESSION_ENERGY
                 return@edit
             }
@@ -788,10 +789,10 @@ class SettingsDataStore(private val context: Context) {
 
         context.settingsDataStore.edit { prefs ->
             syncOwnerPrefsIfMatched(prefs)
-            if (isOwnerPrefs(prefs)) {
+            if (isOwnerPrefs(prefs) || (prefs[keyVipUnlocked] == true)) {
                 prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
                 prefs[keyEnergyCooldownUntil] = 0L
-                finalBalance = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
+                finalBalance = maxOf(prefs[keyDiamondBalance] ?: 0, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
                 return@edit
             }
 

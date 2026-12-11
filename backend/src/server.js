@@ -9,6 +9,7 @@ const __dirname = path.dirname(__filename);
 
 const port = Number(process.env.PORT || 3000);
 const webhookToken = process.env.TRAKTEER_WEBHOOK_TOKEN || '';
+const adminSecret = process.env.ADMIN_SECRET || '';
 const dataDir = process.env.LEDGER_DATA_DIR
   ? path.resolve(process.env.LEDGER_DATA_DIR)
   : path.resolve(__dirname, '..', 'data');
@@ -21,13 +22,17 @@ const store = new FileDiamondStore({
 const server = http.createServer(
   createAppHandler({
     webhookToken,
+    adminSecret,
     store
   })
 );
 
 server.listen(port, () => {
-  const tokenStatus = webhookToken.trim().length > 0 ? 'configured' : 'missing';
-  console.log(`[VelvetChat] Trakteer webhook server listening on port ${port} (token: ${tokenStatus})`);
+  const webhookStatus = webhookToken.trim().length > 0 ? 'configured' : 'missing';
+  const adminStatus = adminSecret.trim().length > 0 ? 'configured' : 'missing';
+  console.log(
+    `[VelvetChat] Backend listening on port ${port} (webhookToken: ${webhookStatus}, adminSecret: ${adminStatus})`
+  );
 });
 
 function shutdown() {

@@ -1172,7 +1172,7 @@ class PersonaRepository(
             return Result.failure(IllegalArgumentException("Isi catatan memori tidak boleh kosong."))
         }
         val settings = settingsDataStore.getSettingsOnce()
-        if (pinAsCore && !settings.isOwnerAccount) {
+        if (pinAsCore && !settings.isOwnerAccount && !settings.isVipUnlocked) {
             val spendRes = settingsDataStore.spendDiamonds(
                 amount = DiamondEconomy.COST_CORE_MEMORY,
                 actionLabel = "Jadikan Ingatan Inti"
@@ -1203,7 +1203,7 @@ class PersonaRepository(
 
         if (makeCore) {
             val settings = settingsDataStore.getSettingsOnce()
-            if (!settings.isOwnerAccount) {
+            if (!settings.isOwnerAccount && !settings.isVipUnlocked) {
                 val spendRes = settingsDataStore.spendDiamonds(
                     amount = DiamondEconomy.COST_CORE_MEMORY,
                     actionLabel = "Jadikan Ingatan Inti"

@@ -186,10 +186,20 @@ fun DiamondShopScreen(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = DiamondEconomy.formatDiamonds(uiState.diamondBalance),
-                                            style = MaterialTheme.typography.headlineLarge.copy(
-                                                fontWeight = FontWeight.ExtraBold
-                                            ),
+                                            text = if (uiState.isOwnerAccount || uiState.isVipUnlocked) {
+                                                "Unlimited (${DiamondEconomy.formatDiamonds(uiState.diamondBalance)})"
+                                            } else {
+                                                DiamondEconomy.formatDiamonds(uiState.diamondBalance)
+                                            },
+                                            style = if (uiState.isOwnerAccount || uiState.isVipUnlocked) {
+                                                MaterialTheme.typography.headlineSmall.copy(
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            } else {
+                                                MaterialTheme.typography.headlineLarge.copy(
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            },
                                             color = Color.White,
                                             modifier = Modifier.testTag("shop_diamond_balance")
                                         )
@@ -198,20 +208,43 @@ fun DiamondShopScreen(
 
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = Color(0x2638BDF8),
-                                    border = BorderStroke(1.dp, Color(0x5538BDF8))
+                                    color = if (uiState.isOwnerAccount || uiState.isVipUnlocked) {
+                                        Color(0x33FBBF24)
+                                    } else {
+                                        Color(0x2638BDF8)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (uiState.isOwnerAccount || uiState.isVipUnlocked) {
+                                            Color(0x88FBBF24)
+                                        } else {
+                                            Color(0x5538BDF8)
+                                        }
+                                    )
                                 ) {
                                     Text(
-                                        text = "Maks 4 💎 / hari\ndari Misi Gratis",
+                                        text = if (uiState.isOwnerAccount || uiState.isVipUnlocked) {
+                                            "VIP Pemilik Aktif\nSemua Item Gratis"
+                                        } else {
+                                            "Maks 4 💎 / hari\ndari Misi Gratis"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFFE0F2FE),
+                                        color = if (uiState.isOwnerAccount || uiState.isVipUnlocked) {
+                                            Color(0xFFFDE68A)
+                                        } else {
+                                            Color(0xFFE0F2FE)
+                                        },
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                                     )
                                 }
                             }
 
                             Text(
-                                text = "Tarif Fitur: Gacha 1x (30💎) • Pap Selfie (50💎) • HP Karakter (80💎) • Video Pendek (100💎) • Mode Dewasa 18+ / 30 Hari (120💎)",
+                                text = if (uiState.isOwnerAccount || uiState.isVipUnlocked) {
+                                    "Mode VIP Pemilik Aktif: Semua fitur, Mode 18+, dan item ber-Diamond terbuka gratis tanpa batas."
+                                } else {
+                                    "Tarif Fitur: Gacha 1x (30💎) • Pap Selfie (50💎) • HP Karakter (80💎) • Video Pendek (100💎) • Mode Dewasa 18+ / 30 Hari (120💎)"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFCBD5E1)
                             )
@@ -306,7 +339,7 @@ fun DiamondShopScreen(
                         }
 
                         Text(
-                            text = "Pilih paket lalu kirim dukungan Cendol langsung melalui Trakteer. Sertakan ID Akun VelvetChat Anda di catatan dukungan, atau tukarkan Kode Redeem di bawah.",
+                            text = "Pilih paket lalu kirim dukungan Cendol langsung melalui Trakteer (1 Cendol = 80💎, 3 = 240💎, 9 = 820💎, 15 = 1.500💎). Sertakan ID Akun VelvetChat Anda di catatan dukungan, atau tukarkan Kode Redeem di bawah.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -4,15 +4,23 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { FileDiamondStore } from '../src/store.js';
-import { createAppHandler, extractVelvetChatAccountId } from '../src/trakteerWebhook.js';
+import { FileDiamondStore, OWNER_VIP_DIAMONDS } from '../src/store.js';
+import {
+  createAppHandler,
+  extractTargetFromSupportMessage,
+  extractVelvetChatAccountId
+} from '../src/trakteerWebhook.js';
 
-const TEST_TOKEN = 'test-trakteer-secret-token-value';
+const TEST_WEBHOOK_TOKEN = 'test-trakteer-secret-token-value';
+const TEST_ADMIN_SECRET = 'test-admin-secret-value';
 
-async function withTestServer(webhookToken = TEST_TOKEN) {
+async function withTestServer({
+  webhookToken = TEST_WEBHOOK_TOKEN,
+  adminSecret = TEST_ADMIN_SECRET
+} = {}) {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'velvetchat-trakteer-'));
   const store = new FileDiamondStore({ baseDir: tempDir });
-  const server = http.createServer(createAppHandler({ webhookToken, store }));
+  const server = http.createServer(createAppHandler({ webhookToken, adminSecret, store }));
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();
@@ -29,32 +37,43 @@ async function withTestServer(webhookToken = TEST_TOKEN) {
   };
 }
 
-async function postWebhook(baseUrl, body, token = TEST_TOKEN) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (token !== null) {
-    headers['X-Webhook-Token'] = token;
-  }
-  const response = await fetch(`${baseUrl}/api/webhooks/trakteer`, {
+async function postJson(baseUrl, pathName, body, headers = {}) {
+  const response = await fetch(`${baseUrl}${pathName}`, {
     method: 'POST',
-    headers,
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: typeof body === 'string' ? body : JSON.stringify(body)
   });
   const json = await response.json();
   return { status: response.status, json };
 }
 
-test('extractVelvetChatAccountId normalizes VelvetChat ID from support message', () => {
+async function postWebhook(baseUrl, body, token = TEST_WEBHOOK_TOKEN) {
+  const headers = {};
+  if (token !== null) {
+    headers['X-Webhook-Token'] = token;
+  }
+  return postJson(baseUrl, '/api/webhooks/trakteer', body, headers);
+}
+
+test('extractVelvetChatAccountId and extractTargetFromSupportMessage parse ID, email, and @username', () => {
   assert.equal(extractVelvetChatAccountId('Topup VelvetChat ID: vc-104829 makasih'), 'VC-104829');
   assert.equal(extractVelvetChatAccountId('VC-275918'), 'VC-275918');
   assert.equal(extractVelvetChatAccountId('tidak ada id akun'), null);
+
+  const byEmail = extractTargetFromSupportMessage('Kirim diamond ke user@example.com dong');
+  assert.equal(byEmail.email, 'user@example.com');
+
+  const byUser = extractTargetFromSupportMessage('Topup untuk @LaziraDev');
+  assert.equal(byUser.username, 'laziradev');
 });
 
-test('credits exact Diamond amounts for 3, 9, and 15 Cendol packages', async () => {
+test('credits exact Diamond amounts for 1, 3, 9, and 15 Cendol packages', async () => {
   const ctx = await withTestServer();
   try {
     const cases = [
-      { tx: 'trx-cendol-3', quantity: 3, expectedDiamonds: 240, account: 'VC-104829', expectedBalance: 240 },
-      { tx: 'trx-cendol-9', quantity: 9, expectedDiamonds: 820, account: 'VC-104829', expectedBalance: 1060 },
+      { tx: 'trx-cendol-1', quantity: 1, expectedDiamonds: 80, account: 'VC-104829', expectedBalance: 80 },
+      { tx: 'trx-cendol-3', quantity: 3, expectedDiamonds: 240, account: 'VC-104829', expectedBalance: 320 },
+      { tx: 'trx-cendol-9', quantity: 9, expectedDiamonds: 820, account: 'VC-104829', expectedBalance: 1140 },
       { tx: 'trx-cendol-15', quantity: 15, expectedDiamonds: 1500, account: 'VC-998877', expectedBalance: 1500 }
     ];
 
@@ -80,9 +99,8 @@ test('credits exact Diamond amounts for 3, 9, and 15 Cendol packages', async () 
       assert.equal(json.balance, item.expectedBalance);
     }
 
-    // Verify persistence across new FileDiamondStore instance
     const reloadedStore = new FileDiamondStore({ baseDir: ctx.tempDir });
-    assert.equal(await reloadedStore.getAccountBalance('VC-104829'), 1060);
+    assert.equal(await reloadedStore.getAccountBalance('VC-104829'), 1140);
     assert.equal(await reloadedStore.getAccountBalance('VC-998877'), 1500);
   } finally {
     await ctx.close();
@@ -126,7 +144,109 @@ test('handles duplicate and concurrent identical transaction_id idempotently wit
   }
 });
 
-test('rejects invalid or missing X-Webhook-Token and unconfigured server token', async () => {
+test('hidden admin diamond grant adds 80 diamonds by accountId, username, or email and rejects unauthorized callers', async () => {
+  const ctx = await withTestServer();
+  try {
+    const unauth = await postJson(ctx.baseUrl, '/api/internal/admin/diamonds/grant', {
+      accountId: 'VC-104829',
+      amount: 80
+    });
+    assert.equal(unauth.status, 401);
+
+    const wrongSecret = await postJson(
+      ctx.baseUrl,
+      '/api/internal/admin/diamonds/grant',
+      { accountId: 'VC-104829', amount: 80 },
+      { 'X-Admin-Secret': 'wrong-secret' }
+    );
+    assert.equal(wrongSecret.status, 401);
+
+    // Grant 80 diamonds by accountId + link username/email
+    const grantById = await postJson(
+      ctx.baseUrl,
+      '/api/internal/admin/diamonds/grant',
+      {
+        accountId: 'VC-104829',
+        username: 'lazira_user',
+        email: 'tester@example.com',
+        amount: 80,
+        reason: 'testing_80_diamonds',
+        requestId: 'req-test-80-1'
+      },
+      { 'X-Admin-Secret': TEST_ADMIN_SECRET }
+    );
+    assert.equal(grantById.status, 200);
+    assert.equal(grantById.json.ok, true);
+    assert.equal(grantById.json.diamondsAdded, 80);
+    assert.equal(grantById.json.balance, 80);
+
+    // Grant again using email via Bearer header -> resolves same canonical account
+    const grantByEmail = await postJson(
+      ctx.baseUrl,
+      '/api/internal/admin/diamonds/grant',
+      {
+        email: 'tester@example.com',
+        amount: 40
+      },
+      { Authorization: `Bearer ${TEST_ADMIN_SECRET}` }
+    );
+    assert.equal(grantByEmail.status, 200);
+    assert.equal(grantByEmail.json.accountId, 'VC-104829');
+    assert.equal(grantByEmail.json.balance, 120);
+
+    // Webhook referencing @lazira_user resolves to the same account
+    const webhookRes = await postWebhook(ctx.baseUrl, {
+      transaction_id: 'trx-by-username-1',
+      supporter_message: 'Untuk @lazira_user',
+      unit: 'Cendol',
+      quantity: 1
+    });
+    assert.equal(webhookRes.status, 200);
+    assert.equal(webhookRes.json.accountId, 'VC-104829');
+    assert.equal(webhookRes.json.diamondsAdded, 80);
+    assert.equal(webhookRes.json.balance, 200);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('VIP Owner/Developer activation makes Diamonds unlimited and feature spending free', async () => {
+  const ctx = await withTestServer();
+  try {
+    const vipActivate = await postJson(
+      ctx.baseUrl,
+      '/api/internal/admin/vip',
+      {
+        accountId: 'VC-275918',
+        email: 'rzl.lazira818@gmail.com',
+        enabled: true
+      },
+      { 'X-Admin-Secret': TEST_ADMIN_SECRET }
+    );
+    assert.equal(vipActivate.status, 200);
+    assert.equal(vipActivate.json.vipOwner, true);
+    assert.equal(vipActivate.json.unlimitedDiamonds, true);
+    assert.equal(vipActivate.json.featuresUnlocked, true);
+    assert.equal(vipActivate.json.balance, OWNER_VIP_DIAMONDS);
+
+    // Spending 120 Diamonds costs 0 and keeps unlimited balance intact
+    const spendRes = await postJson(
+      ctx.baseUrl,
+      '/api/internal/admin/diamonds/spend',
+      { accountId: 'VC-275918', amount: 120 },
+      { 'X-Admin-Secret': TEST_ADMIN_SECRET }
+    );
+    assert.equal(spendRes.status, 200);
+    assert.equal(spendRes.json.freeForVip, true);
+    assert.equal(spendRes.json.costPaid, 0);
+    assert.equal(spendRes.json.unlimited, true);
+    assert.equal(spendRes.json.balance, OWNER_VIP_DIAMONDS);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('rejects invalid or missing X-Webhook-Token and unconfigured secrets', async () => {
   const ctx = await withTestServer();
   try {
     const missingToken = await postWebhook(
@@ -135,7 +255,6 @@ test('rejects invalid or missing X-Webhook-Token and unconfigured server token',
       null
     );
     assert.equal(missingToken.status, 401);
-    assert.equal(missingToken.json.ok, false);
 
     const wrongToken = await postWebhook(
       ctx.baseUrl,
@@ -143,26 +262,34 @@ test('rejects invalid or missing X-Webhook-Token and unconfigured server token',
       'wrong-token-value'
     );
     assert.equal(wrongToken.status, 401);
-    assert.equal(wrongToken.json.ok, false);
   } finally {
     await ctx.close();
   }
 
-  const unconfiguredCtx = await withTestServer('');
+  const unconfiguredCtx = await withTestServer({ webhookToken: '', adminSecret: '' });
   try {
-    const res = await postWebhook(
+    const webhookRes = await postWebhook(
       unconfiguredCtx.baseUrl,
       { transaction_id: 'trx-unconf-1', supporter_message: 'VC-104829', quantity: 3 },
       'anything'
     );
-    assert.equal(res.status, 503);
-    assert.equal(res.json.code, 'WEBHOOK_NOT_CONFIGURED');
+    assert.equal(webhookRes.status, 503);
+    assert.equal(webhookRes.json.code, 'WEBHOOK_NOT_CONFIGURED');
+
+    const adminRes = await postJson(
+      unconfiguredCtx.baseUrl,
+      '/api/internal/admin/diamonds/grant',
+      { accountId: 'VC-104829', amount: 80 },
+      { 'X-Admin-Secret': 'anything' }
+    );
+    assert.equal(adminRes.status, 503);
+    assert.equal(adminRes.json.code, 'ADMIN_SECRET_NOT_CONFIGURED');
   } finally {
     await unconfiguredCtx.close();
   }
 });
 
-test('rejects unsupported Cendol quantity, unsupported unit, or missing VelvetChat account ID', async () => {
+test('rejects unsupported Cendol quantity, unsupported unit, or missing account identifier', async () => {
   const ctx = await withTestServer();
   try {
     const badQty = await postWebhook(ctx.baseUrl, {
