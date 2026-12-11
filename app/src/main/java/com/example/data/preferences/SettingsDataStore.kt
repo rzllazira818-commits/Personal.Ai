@@ -51,7 +51,7 @@ object DiamondEconomy {
     const val REWARD_DAILY_EXPORT = 1
 
     const val GOOGLE_AI_STUDIO_KEY_URL = "https://aistudio.google.com/app/apikey"
-    const val EXTERNAL_TOPUP_URL = "https://trakteer.id"
+    const val EXTERNAL_TOPUP_URL = "https://trakteer.id/lazira11/gift"
 
     const val ACTIVE_REDEEM_PERIOD = "2026-W50"
     const val ACTIVE_PERIOD_REF_DATE = "2026-12-11"
@@ -64,6 +64,7 @@ object DiamondEconomy {
     data class TopUpPackage(
         val id: String,
         val priceLabel: String,
+        val cendolCount: Int,
         val diamonds: Int,
         val title: String,
         val badge: String? = null
@@ -73,6 +74,7 @@ object DiamondEconomy {
         TopUpPackage(
             id = "pack_1",
             priceLabel = "$1",
+            cendolCount = 3,
             diamonds = 240,
             title = "240 Diamond",
             badge = "Hemat"
@@ -80,6 +82,7 @@ object DiamondEconomy {
         TopUpPackage(
             id = "pack_3",
             priceLabel = "$3",
+            cendolCount = 9,
             diamonds = 820,
             title = "820 Diamond",
             badge = "Populer"
@@ -87,6 +90,7 @@ object DiamondEconomy {
         TopUpPackage(
             id = "pack_5",
             priceLabel = "$5",
+            cendolCount = 15,
             diamonds = 1500,
             title = "1.500 Diamond",
             badge = "Terbaik"

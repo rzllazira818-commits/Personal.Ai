@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 
 data class DiamondShopUiState(
     val diamondBalance: Int = 0,
+    val userAccountId: String = "",
     val isOwnerAccount: Boolean = false,
     val dailyLoginClaimed: Boolean = false,
     val dailyChatCount: Int = 0,
@@ -72,6 +73,7 @@ class DiamondShopViewModel(
     ) { settings, redeemInput, isRedeeming, feedback, giftControls ->
         DiamondShopUiState(
             diamondBalance = settings.diamondBalance,
+            userAccountId = settings.userAccountId,
             isOwnerAccount = settings.isOwnerAccount,
             dailyLoginClaimed = settings.dailyLoginClaimedToday,
             dailyChatCount = settings.dailyChatCountToday,
@@ -126,6 +128,12 @@ class DiamondShopViewModel(
     fun notifyCopiedGiftCode(code: String) {
         viewModelScope.launch {
             _snackbarEvents.emit("Kode Gift $code disalin.")
+        }
+    }
+
+    fun notifyCopiedAccountId(accountId: String) {
+        viewModelScope.launch {
+            _snackbarEvents.emit("ID Akun $accountId disalin untuk catatan dukungan Trakteer.")
         }
     }
 

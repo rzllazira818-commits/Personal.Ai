@@ -306,10 +306,56 @@ fun DiamondShopScreen(
                         }
 
                         Text(
-                            text = "Pilih paket lalu selesaikan pembayaran melalui tautan eksternal. Setelah bayar, masukkan Kode Redeem di bawah untuk mengisi Diamond secara instan.",
+                            text = "Pilih paket lalu kirim dukungan Cendol langsung melalui Trakteer. Sertakan ID Akun VelvetChat Anda di catatan dukungan, atau tukarkan Kode Redeem di bawah.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+
+                        if (uiState.userAccountId.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0x1E38BDF8),
+                                border = BorderStroke(1.dp, Color(0x4438BDF8)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "ID Akun untuk Catatan Trakteer",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFFBAE6FD)
+                                        )
+                                        Text(
+                                            text = uiState.userAccountId,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = Color(0xFFE0F2FE)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(uiState.userAccountId))
+                                            viewModel.notifyCopiedAccountId(uiState.userAccountId)
+                                        },
+                                        modifier = Modifier.testTag("copy_account_id_topup_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = "Salin ID Akun",
+                                            tint = Color(0xFFBAE6FD),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
 
                         DiamondEconomy.TOP_UP_PACKAGES.forEach { pack ->
                             Surface(
@@ -350,7 +396,7 @@ fun DiamondShopScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Text(
-                                                    text = pack.title,
+                                                    text = "${pack.title} / ${pack.cendolCount} Cendol",
                                                     style = MaterialTheme.typography.titleSmall.copy(
                                                         fontWeight = FontWeight.Bold
                                                     )
@@ -370,7 +416,7 @@ fun DiamondShopScreen(
                                                 }
                                             }
                                             Text(
-                                                text = "Harga ${pack.priceLabel}",
+                                                text = "${pack.cendolCount} Cendol • ${pack.priceLabel}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -381,11 +427,12 @@ fun DiamondShopScreen(
 
                                     FilledTonalButton(
                                         onClick = {
-                                            val checkoutUrl =
-                                                "${DiamondEconomy.EXTERNAL_TOPUP_URL}?pack=${pack.id}&diamonds=${pack.diamonds}"
                                             runCatching {
                                                 context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, Uri.parse(checkoutUrl))
+                                                    Intent(
+                                                        Intent.ACTION_VIEW,
+                                                        Uri.parse(DiamondEconomy.EXTERNAL_TOPUP_URL)
+                                                    )
                                                 )
                                             }
                                         },
@@ -393,11 +440,11 @@ fun DiamondShopScreen(
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                         modifier = Modifier.testTag("topup_package_${pack.id}")
                                     ) {
-                                        Text("${pack.priceLabel} • Bayar")
+                                        Text("${pack.cendolCount} Cendol • Bayar")
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                            contentDescription = "Buka tautan bayar eksternal",
+                                            contentDescription = "Buka tautan bayar Trakteer",
                                             modifier = Modifier.size(14.dp)
                                         )
                                     }
