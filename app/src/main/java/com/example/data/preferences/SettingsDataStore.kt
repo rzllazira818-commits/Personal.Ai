@@ -244,7 +244,14 @@ data class AppSettings(
         const val ADULT_VERIFICATION_CODE = "VELVET18OK"
         val AVAILABLE_MODELS = listOf(MODEL_FLASH_LITE)
         val DEFAULT_BACKEND_URL: String
-            get() = BuildConfig.VELVET_BACKEND_URL.trim().trimEnd('/').ifBlank { "http://10.0.2.2:3000" }
+            get() {
+                val configured = BuildConfig.VELVET_BACKEND_URL.trim().trimEnd('/')
+                return if (configured.isBlank() || configured.contains("ais-dev-") || configured.contains("ais-pre-")) {
+                    "http://10.0.2.2:3000"
+                } else {
+                    configured
+                }
+            }
     }
 }
 
@@ -358,8 +365,12 @@ class SettingsDataStore(private val context: Context) {
         val authProvider = prefs[keyAuthProvider]?.takeIf { it.isNotBlank() } ?: if (googleSignedIn) "google" else "local"
         val accountUsername = prefs[keyAccountUsername]?.takeIf { it.isNotBlank() }
         val accountEmail = prefs[keyAccountEmail]?.takeIf { it.isNotBlank() } ?: googleEmail
-        val backendBaseUrl = prefs[keyBackendBaseUrl]?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() }
-            ?: AppSettings.DEFAULT_BACKEND_URL
+        val rawBackendUrl = prefs[keyBackendBaseUrl]?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() }
+        val backendBaseUrl = if (rawBackendUrl == null || rawBackendUrl.contains("ais-dev-") || rawBackendUrl.contains("ais-pre-")) {
+            AppSettings.DEFAULT_BACKEND_URL
+        } else {
+            rawBackendUrl
+        }
         val ownedServerItems = prefs[keyOwnedServerItems].orEmpty()
         val serverHistory = VelvetBackendApi.parseHistoryJson(prefs[keyDiamondHistoryJson].orEmpty())
 

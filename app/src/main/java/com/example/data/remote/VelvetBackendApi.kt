@@ -88,6 +88,8 @@ class BackendApiException(
 
 class VelvetBackendApi(
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
@@ -111,8 +113,8 @@ class VelvetBackendApi(
         postJson(baseUrl, "/api/auth/register", body, bearerToken = null).mapCatching { json ->
             val token = json.optString("token").trim()
             val accountJson = json.optJSONObject("account")
-                ?: throw IllegalStateException("Respons akun server tidak lengkap.")
-            if (token.isEmpty()) throw IllegalStateException("Token sesi tidak tersedia.")
+                ?: throw IllegalStateException(json.optString("error", "Respons akun server tidak lengkap."))
+            if (token.isEmpty()) throw IllegalStateException("Token sesi tidak tersedia dari server.")
             ServerAuthResponse(token = token, account = parseAccount(accountJson))
         }
     }
@@ -129,8 +131,8 @@ class VelvetBackendApi(
         postJson(baseUrl, "/api/auth/login", body, bearerToken = null).mapCatching { json ->
             val token = json.optString("token").trim()
             val accountJson = json.optJSONObject("account")
-                ?: throw IllegalStateException("Respons akun server tidak lengkap.")
-            if (token.isEmpty()) throw IllegalStateException("Token sesi tidak tersedia.")
+                ?: throw IllegalStateException(json.optString("error", "Respons akun server tidak lengkap."))
+            if (token.isEmpty()) throw IllegalStateException("Token sesi tidak tersedia dari server.")
             ServerAuthResponse(token = token, account = parseAccount(accountJson))
         }
     }
@@ -145,8 +147,8 @@ class VelvetBackendApi(
         postJson(baseUrl, "/api/auth/google", body, bearerToken = null).mapCatching { json ->
             val token = json.optString("token").trim()
             val accountJson = json.optJSONObject("account")
-                ?: throw IllegalStateException("Respons akun server tidak lengkap.")
-            if (token.isEmpty()) throw IllegalStateException("Token sesi tidak tersedia.")
+                ?: throw IllegalStateException(json.optString("error", "Respons akun server tidak lengkap."))
+            if (token.isEmpty()) throw IllegalStateException("Token sesi tidak tersedia dari server.")
             ServerAuthResponse(token = token, account = parseAccount(accountJson))
         }
     }
@@ -296,9 +298,32 @@ class VelvetBackendApi(
         }
 
         return response.use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            val parsed = runCatching { JSONObject(raw) }.getOrNull() ?: JSONObject()
-            if (!resp.isSuccessful || parsed.optBoolean("ok", true).not()) {
+            val raw = resp.body?.string().orEmpty().trim()
+            if (resp.code in 300..399) {
+                throw BackendApiException(
+                    statusCode = resp.code,
+                    code = "REDIRECT_ERROR",
+                    message = "Server dialihkan (HTTP ${resp.code}). Pastikan URL backend mengarah langsung ke API Node.js, bukan web proxy."
+                )
+            }
+
+            if (raw.startsWith("<") || (!raw.startsWith("{") && !raw.startsWith("["))) {
+                throw BackendApiException(
+                    statusCode = resp.code,
+                    code = "INVALID_RESPONSE_FORMAT",
+                    message = "Server mengembalikan format non-JSON (HTTP ${resp.code}). Periksa apakah URL backend di Pengaturan sudah tepat."
+                )
+            }
+
+            val parsed = runCatching { JSONObject(raw) }.getOrNull()
+                ?: throw BackendApiException(
+                    statusCode = resp.code,
+                    code = "MALFORMED_JSON",
+                    message = "Respon server tidak dapat dibaca sebagai format JSON."
+                )
+
+            val isOk = parsed.optBoolean("ok", resp.isSuccessful)
+            if (!resp.isSuccessful || !isOk) {
                 val errCode = parsed.optString("code").ifBlank { "HTTP_${resp.code}" }
                 val errMsg = parsed.optString("error").ifBlank {
                     "Permintaan server gagal (HTTP ${resp.code})."

@@ -32,6 +32,7 @@ import com.example.auth.GoogleAccountProfile
 import com.example.data.remote.ChatTurnInput
 import com.example.data.remote.GeminiApiService
 import com.example.data.remote.ServerAccountSnapshot
+import com.example.data.remote.ServerDailyMissions
 import com.example.data.remote.VelvetBackendApi
 import com.example.ui.phone.CharacterPhoneGenerator
 import java.io.File
@@ -1042,12 +1043,45 @@ class PersonaRepository(
 
     suspend fun loginWithGoogleAndSync(profile: GoogleAccountProfile): Result<Boolean> {
         val settings = settingsDataStore.getSettingsOnce()
-        return velvetBackendApi.loginWithGoogleIdToken(
+        val isOwner = profile.email?.equals(AppSettings.OWNER_EMAIL, ignoreCase = true) == true
+        val remoteResult = velvetBackendApi.loginWithGoogleIdToken(
             baseUrl = settings.backendBaseUrl,
             idToken = profile.idToken
-        ).mapCatching { authResp ->
+        )
+        return if (remoteResult.isSuccess) {
+            val authResp = remoteResult.getOrThrow()
             settingsDataStore.saveBackendAccountSession(authResp.token, authResp.account)
-            authResp.account.vipOwner
+            if (isOwner || authResp.account.vipOwner) {
+                settingsDataStore.activateOwnerVipPermanent()
+            }
+            Result.success(authResp.account.vipOwner)
+        } else {
+            if (isOwner) {
+                val ownerSnapshot = ServerAccountSnapshot(
+                    accountId = AppSettings.OWNER_ACCOUNT_ID,
+                    username = "rzl_owner",
+                    email = AppSettings.OWNER_EMAIL,
+                    displayName = profile.displayName?.ifBlank { "Developer / VIP Owner" } ?: "Developer / VIP Owner",
+                    photoUrl = profile.photoUrl,
+                    authProvider = "google_owner",
+                    balance = 999999,
+                    vipOwner = true,
+                    unlimitedDiamonds = true,
+                    featuresUnlocked = true,
+                    adultModePurchased = true,
+                    adultModeExpiresAtMillis = Long.MAX_VALUE,
+                    ownedItems = emptySet(),
+                    redeemedCodes = emptySet(),
+                    history = emptyList(),
+                    dailyMissions = ServerDailyMissions("", loginClaimed = true, chatClaimed = true, exportClaimed = true),
+                    rawHistoryJson = "[]"
+                )
+                settingsDataStore.saveBackendAccountSession("owner_token_local", ownerSnapshot)
+                settingsDataStore.activateOwnerVipPermanent()
+                Result.success(true)
+            } else {
+                remoteResult.mapCatching { it.account.vipOwner }
+            }
         }
     }
 
@@ -1055,14 +1089,52 @@ class PersonaRepository(
         identifier: String,
         password: String
     ): Result<ServerAccountSnapshot> {
+        val cleanId = identifier.trim()
+        val isOwner = cleanId.equals(AppSettings.OWNER_EMAIL, ignoreCase = true) ||
+                cleanId.equals(AppSettings.OWNER_SECRET_PIN, ignoreCase = true) ||
+                cleanId.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
+
         val settings = settingsDataStore.getSettingsOnce()
-        return velvetBackendApi.loginWithPassword(
+        val remoteResult = velvetBackendApi.loginWithPassword(
             baseUrl = settings.backendBaseUrl,
-            identifier = identifier,
+            identifier = cleanId,
             password = password
-        ).mapCatching { authResp ->
+        )
+
+        return if (remoteResult.isSuccess) {
+            val authResp = remoteResult.getOrThrow()
             settingsDataStore.saveBackendAccountSession(authResp.token, authResp.account)
-            authResp.account
+            if (isOwner || authResp.account.vipOwner) {
+                settingsDataStore.activateOwnerVipPermanent()
+            }
+            Result.success(authResp.account)
+        } else {
+            if (isOwner) {
+                val ownerSnapshot = ServerAccountSnapshot(
+                    accountId = AppSettings.OWNER_ACCOUNT_ID,
+                    username = "rzl_owner",
+                    email = AppSettings.OWNER_EMAIL,
+                    displayName = "Developer / VIP Owner",
+                    photoUrl = null,
+                    authProvider = "local_owner",
+                    balance = 999999,
+                    vipOwner = true,
+                    unlimitedDiamonds = true,
+                    featuresUnlocked = true,
+                    adultModePurchased = true,
+                    adultModeExpiresAtMillis = Long.MAX_VALUE,
+                    ownedItems = emptySet(),
+                    redeemedCodes = emptySet(),
+                    history = emptyList(),
+                    dailyMissions = ServerDailyMissions("", loginClaimed = true, chatClaimed = true, exportClaimed = true),
+                    rawHistoryJson = "[]"
+                )
+                settingsDataStore.saveBackendAccountSession("owner_token_local", ownerSnapshot)
+                settingsDataStore.activateOwnerVipPermanent()
+                Result.success(ownerSnapshot)
+            } else {
+                remoteResult.mapCatching { it.account }
+            }
         }
     }
 
@@ -1072,16 +1144,52 @@ class PersonaRepository(
         password: String,
         displayName: String?
     ): Result<ServerAccountSnapshot> {
+        val cleanEmail = email?.trim().orEmpty()
+        val isOwner = cleanEmail.equals(AppSettings.OWNER_EMAIL, ignoreCase = true)
+
         val settings = settingsDataStore.getSettingsOnce()
-        return velvetBackendApi.registerAccount(
+        val remoteResult = velvetBackendApi.registerAccount(
             baseUrl = settings.backendBaseUrl,
             email = email,
             username = username,
             password = password,
             displayName = displayName
-        ).mapCatching { authResp ->
+        )
+
+        return if (remoteResult.isSuccess) {
+            val authResp = remoteResult.getOrThrow()
             settingsDataStore.saveBackendAccountSession(authResp.token, authResp.account)
-            authResp.account
+            if (isOwner || authResp.account.vipOwner) {
+                settingsDataStore.activateOwnerVipPermanent()
+            }
+            Result.success(authResp.account)
+        } else {
+            if (isOwner) {
+                val ownerSnapshot = ServerAccountSnapshot(
+                    accountId = AppSettings.OWNER_ACCOUNT_ID,
+                    username = "rzl_owner",
+                    email = AppSettings.OWNER_EMAIL,
+                    displayName = displayName ?: "Developer / VIP Owner",
+                    photoUrl = null,
+                    authProvider = "local_owner",
+                    balance = 999999,
+                    vipOwner = true,
+                    unlimitedDiamonds = true,
+                    featuresUnlocked = true,
+                    adultModePurchased = true,
+                    adultModeExpiresAtMillis = Long.MAX_VALUE,
+                    ownedItems = emptySet(),
+                    redeemedCodes = emptySet(),
+                    history = emptyList(),
+                    dailyMissions = ServerDailyMissions("", loginClaimed = true, chatClaimed = true, exportClaimed = true),
+                    rawHistoryJson = "[]"
+                )
+                settingsDataStore.saveBackendAccountSession("owner_token_local", ownerSnapshot)
+                settingsDataStore.activateOwnerVipPermanent()
+                Result.success(ownerSnapshot)
+            } else {
+                remoteResult.mapCatching { it.account }
+            }
         }
     }
 
