@@ -59,7 +59,7 @@ data class UserProfileUiState(
     val googlePhotoUrl: String? = null,
     val isGoogleSignedIn: Boolean = false,
     val isSigningInGoogle: Boolean = false,
-    val googleConfigNoticeMessage: String? = null,
+    val showLocalOwnerAuthDialog: Boolean = false,
     val isCheckingIdPhoto: Boolean = false,
     val adultVerifyError: String? = null,
     val characters: List<CharacterSummary> = emptyList(),
@@ -78,7 +78,7 @@ private data class ProfileControlsState(
     val adultVerifyError: String?,
     val isSavingProfile: Boolean,
     val isSigningInGoogle: Boolean,
-    val googleConfigNoticeMessage: String?
+    val showLocalOwnerAuthDialog: Boolean
 )
 
 class UserProfileViewModel(
@@ -89,7 +89,7 @@ class UserProfileViewModel(
     private val adultVerifyErrorFlow = MutableStateFlow<String?>(null)
     private val isSavingProfileFlow = MutableStateFlow(false)
     private val isSigningInGoogleFlow = MutableStateFlow(false)
-    private val googleConfigNoticeFlow = MutableStateFlow<String?>(null)
+    private val showLocalOwnerAuthDialogFlow = MutableStateFlow(false)
 
     private val _snackbarEvents = MutableSharedFlow<String>()
     val snackbarEvents = _snackbarEvents.asSharedFlow()
@@ -107,14 +107,14 @@ class UserProfileViewModel(
         adultVerifyErrorFlow,
         isSavingProfileFlow,
         isSigningInGoogleFlow,
-        googleConfigNoticeFlow
-    ) { checkingId, verifyErr, saving, signingInGoogle, googleConfigNotice ->
+        showLocalOwnerAuthDialogFlow
+    ) { checkingId, verifyErr, saving, signingInGoogle, showLocalOwner ->
         ProfileControlsState(
             isCheckingIdPhoto = checkingId,
             adultVerifyError = verifyErr,
             isSavingProfile = saving,
             isSigningInGoogle = signingInGoogle,
-            googleConfigNoticeMessage = googleConfigNotice
+            showLocalOwnerAuthDialog = showLocalOwner
         )
     }
 
@@ -193,7 +193,7 @@ class UserProfileViewModel(
             googlePhotoUrl = settings.googlePhotoUrl,
             isGoogleSignedIn = settings.isGoogleSignedIn,
             isSigningInGoogle = controls.isSigningInGoogle,
-            googleConfigNoticeMessage = controls.googleConfigNoticeMessage,
+            showLocalOwnerAuthDialog = controls.showLocalOwnerAuthDialog,
             isCheckingIdPhoto = controls.isCheckingIdPhoto,
             adultVerifyError = controls.adultVerifyError,
             characters = summaries,
@@ -335,10 +335,11 @@ class UserProfileViewModel(
 
     fun verifyOwnerPin(pin: String): Boolean {
         return if (pin.trim() == AppSettings.OWNER_SECRET_PIN) {
+            showLocalOwnerAuthDialogFlow.value = false
             viewModelScope.launch {
                 adultVerifyErrorFlow.value = null
                 repository.activateOwnerVipPermanent()
-                _snackbarEvents.emit("Status Owner/Developer aktif permanen! Mode 18+ terbuka & saldo Diamond diatur ke 999.999.")
+                _snackbarEvents.emit("Status Owner aktif! 999.999 Diamond, Mode 18+, Memori & Energi Tanpa Batas telah dibuka.")
             }
             true
         } else {
@@ -355,10 +356,21 @@ class UserProfileViewModel(
         }
     }
 
+    fun openLocalOwnerAuthDialog() {
+        showLocalOwnerAuthDialogFlow.value = true
+    }
+
+    fun dismissLocalOwnerAuthDialog() {
+        showLocalOwnerAuthDialogFlow.value = false
+    }
+
     fun signInWithGoogle(context: Context) {
         if (isSigningInGoogleFlow.value) return
+        if (!GoogleSignInHelper.isWebClientIdConfigured(context)) {
+            showLocalOwnerAuthDialogFlow.value = true
+            return
+        }
         isSigningInGoogleFlow.value = true
-        googleConfigNoticeFlow.value = null
         viewModelScope.launch {
             val result = GoogleSignInHelper.signInWithGoogle(context)
             result.fold(
@@ -382,7 +394,7 @@ class UserProfileViewModel(
                     isSigningInGoogleFlow.value = false
                     when (err) {
                         is GoogleSignInConfigException -> {
-                            googleConfigNoticeFlow.value = err.message
+                            showLocalOwnerAuthDialogFlow.value = true
                         }
                         is GoogleSignInCancelledException -> {
                             _snackbarEvents.emit("Login Google dibatalkan.")
@@ -403,12 +415,8 @@ class UserProfileViewModel(
             GoogleSignInHelper.signOut(context)
             repository.clearGoogleSignInSession()
             isSigningInGoogleFlow.value = false
-            _snackbarEvents.emit("Berhasil keluar dari akun Google. Sesi beralih ke ID tamu unik.")
+            _snackbarEvents.emit("Sesi keluar. Beralih ke akun tamu lokal unik.")
         }
-    }
-
-    fun dismissGoogleConfigNotice() {
-        googleConfigNoticeFlow.value = null
     }
 
     fun notifyMessage(msg: String) {

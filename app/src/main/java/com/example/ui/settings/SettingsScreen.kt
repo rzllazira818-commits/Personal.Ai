@@ -860,7 +860,7 @@ fun SettingsScreen(
                 viewModel.verifyIdPhotoWithAi(uri)
             },
             onPurchaseAdultModeWithDiamonds = {
-                if (uiState.isVipUnlocked || uiState.adultModePurchased) {
+                if (uiState.isVipUnlocked || uiState.isOwnerBypass || uiState.adultModePurchased) {
                     viewModel.onAdultModeToggled(true)
                     showAdultConfirmDialog = false
                 } else {

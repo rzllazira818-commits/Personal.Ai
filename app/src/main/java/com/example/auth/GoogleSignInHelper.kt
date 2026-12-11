@@ -57,12 +57,15 @@ object GoogleSignInHelper {
         return ""
     }
 
+    fun isWebClientIdConfigured(context: Context): Boolean =
+        resolveWebClientId(context).isNotBlank()
+
     suspend fun signInWithGoogle(context: Context): Result<GoogleAccountProfile> {
         val webClientId = resolveWebClientId(context)
         if (webClientId.isBlank()) {
             return Result.failure(
                 GoogleSignInConfigException(
-                    "Login Google membutuhkan GOOGLE_WEB_CLIENT_ID (OAuth 2.0 Web Client ID) di panel Secrets AI Studio atau konfigurasi Firebase."
+                    "Gunakan akses akun lokal atau login Google saat client ID tersedia."
                 )
             )
         }

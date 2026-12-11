@@ -238,6 +238,7 @@ fun AdultVerificationDialog(
                                 selected = selectedMethod == method,
                                 onClick = {
                                     selectedMethod = method
+                                    accessCodeInput = ""
                                     localError = null
                                 },
                                 label = {
@@ -438,7 +439,7 @@ fun AdultVerificationDialog(
                                     localError = null
                                 },
                                 label = { Text("Kode Akses 18+") },
-                                placeholder = { Text("VELVET18OK") },
+                                placeholder = { Text("Masukkan kode verifikasi") },
                                 leadingIcon = {
                                     Icon(Icons.Rounded.Key, contentDescription = null)
                                 },

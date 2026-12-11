@@ -245,6 +245,11 @@ fun UserProfileScreen(
                         viewModel.notifyMessage("ID akun ${uiState.userAccountId} disalin.")
                     },
                     onSignInGoogle = { viewModel.signInWithGoogle(context) },
+                    onOpenLocalOwner = {
+                        ownerPinInput = ""
+                        ownerPinError = null
+                        viewModel.openLocalOwnerAuthDialog()
+                    },
                     onSignOutGoogle = { viewModel.signOutGoogle(context) }
                 )
 
@@ -467,9 +472,13 @@ fun UserProfileScreen(
         )
     }
 
-    if (showOwnerPinDialog) {
+    if (showOwnerPinDialog || uiState.showLocalOwnerAuthDialog) {
+        val dismissOwnerModal = {
+            showOwnerPinDialog = false
+            viewModel.dismissLocalOwnerAuthDialog()
+        }
         AlertDialog(
-            onDismissRequest = { showOwnerPinDialog = false },
+            onDismissRequest = dismissOwnerModal,
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = {
                 Icon(
@@ -480,12 +489,12 @@ fun UserProfileScreen(
                 )
             },
             title = {
-                Text("Jalur Pintas Owner / Developer", style = MaterialTheme.typography.titleLarge)
+                Text("Akses Owner Lokal", style = MaterialTheme.typography.titleLarge)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Masukkan PIN rahasia untuk mengaktifkan status Owner/Developer permanen, membuka Mode Dewasa (18+) tanpa verifikasi tambahan, dan mengatur saldo Diamond ke 999.999.",
+                        text = "Masukkan PIN Owner untuk mengaktifkan status Owner secara lokal tanpa perlu konfigurasi Google Client ID atau Firebase: saldo 999.999 Diamond, Mode 18+ terbuka, seluruh slot & fitur memori terbuka tanpa hambatan, dan bebas jeda energi.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -513,7 +522,7 @@ fun UserProfileScreen(
                 Button(
                     onClick = {
                         if (viewModel.verifyOwnerPin(ownerPinInput)) {
-                            showOwnerPinDialog = false
+                            dismissOwnerModal()
                         } else {
                             ownerPinError = "PIN Owner tidak cocok."
                         }
@@ -527,44 +536,15 @@ fun UserProfileScreen(
                 Row {
                     TextButton(
                         onClick = {
-                            showOwnerPinDialog = false
+                            dismissOwnerModal()
                             showEditProfileDialog = true
                         }
                     ) {
                         Text("Edit Profil")
                     }
-                    TextButton(onClick = { showOwnerPinDialog = false }) {
+                    TextButton(onClick = dismissOwnerModal) {
                         Text("Batal")
                     }
-                }
-            }
-        )
-    }
-    uiState.googleConfigNoticeMessage?.let { configMessage ->
-        AlertDialog(
-            onDismissRequest = viewModel::dismissGoogleConfigNotice,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.AccountCircle,
-                    contentDescription = null,
-                    tint = Color(0xFF38BDF8),
-                    modifier = Modifier.size(30.dp)
-                )
-            },
-            title = {
-                Text("Konfigurasi Login Google", style = MaterialTheme.typography.titleLarge)
-            },
-            text = {
-                Text(
-                    text = configMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            confirmButton = {
-                Button(onClick = viewModel::dismissGoogleConfigNotice) {
-                    Text("Mengerti")
                 }
             }
         )
@@ -577,6 +557,7 @@ private fun UserProfileHeaderCard(
     onEditClick: () -> Unit,
     onCopyId: () -> Unit,
     onSignInGoogle: () -> Unit,
+    onOpenLocalOwner: () -> Unit,
     onSignOutGoogle: () -> Unit
 ) {
     val context = LocalContext.current
@@ -743,13 +724,13 @@ private fun UserProfileHeaderCard(
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = if (uiState.isGoogleSignedIn && !uiState.googleEmail.isNullOrBlank()) {
-                                uiState.googleEmail
-                            } else {
-                                "Belum login akun Google"
+                            text = when {
+                                uiState.isGoogleSignedIn && !uiState.googleEmail.isNullOrBlank() -> uiState.googleEmail
+                                uiState.isOwnerBypass -> "Owner Lokal Aktif (${uiState.userAccountId})"
+                                else -> "Akun Tamu Lokal"
                             },
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (uiState.isGoogleSignedIn) {
+                            color = if (uiState.isGoogleSignedIn || uiState.isOwnerBypass) {
                                 MaterialTheme.colorScheme.onSurface
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -783,7 +764,7 @@ private fun UserProfileHeaderCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Akun Google & Identitas Aktif
+            // Akun Google & Identitas Aktif / Akses Owner Lokal
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -813,15 +794,22 @@ private fun UserProfileHeaderCard(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = if (uiState.isGoogleSignedIn) "Akun Google Terhubung" else "Akun Google",
+                                text = when {
+                                    uiState.isGoogleSignedIn -> "Akun Google Terhubung"
+                                    uiState.isOwnerBypass -> "Akses Owner Lokal Aktif"
+                                    else -> "Akun & Akses Lokal"
+                                },
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (uiState.isGoogleSignedIn && !uiState.googleEmail.isNullOrBlank()) {
-                                    "${uiState.googleEmail} • ID ${uiState.userAccountId}"
-                                } else {
-                                    "Mode Tamu • ID ${uiState.userAccountId}"
+                                text = when {
+                                    uiState.isGoogleSignedIn && !uiState.googleEmail.isNullOrBlank() ->
+                                        "${uiState.googleEmail} • ID ${uiState.userAccountId}"
+                                    uiState.isOwnerBypass ->
+                                        "Owner VIP Lokal • ID ${uiState.userAccountId}"
+                                    else ->
+                                        "Mode Tamu • ID ${uiState.userAccountId}"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -830,7 +818,7 @@ private fun UserProfileHeaderCard(
                             )
                         }
 
-                        if (uiState.isGoogleSignedIn) {
+                        if (uiState.isGoogleSignedIn || uiState.isOwnerBypass) {
                             OutlinedButton(
                                 onClick = onSignOutGoogle,
                                 enabled = !uiState.isSigningInGoogle,
@@ -848,7 +836,7 @@ private fun UserProfileHeaderCard(
                                 } else {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                        contentDescription = "Keluar akun Google",
+                                        contentDescription = "Keluar akun",
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -858,49 +846,84 @@ private fun UserProfileHeaderCard(
                         }
                     }
 
-                    if (!uiState.isGoogleSignedIn) {
-                        Button(
-                            onClick = onSignInGoogle,
-                            enabled = !uiState.isSigningInGoogle,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = Color(0xFF1F2937)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("google_sign_in_button")
+                    if (!uiState.isGoogleSignedIn && !uiState.isOwnerBypass) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (uiState.isSigningInGoogle) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color(0xFF1F2937)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = "Menghubungkan akun Google…",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF4285F4)),
-                                    contentAlignment = Alignment.Center
-                                ) {
+                            Button(
+                                onClick = onSignInGoogle,
+                                enabled = !uiState.isSigningInGoogle,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = Color(0xFF1F2937)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("google_sign_in_button")
+                            ) {
+                                if (uiState.isSigningInGoogle) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color(0xFF1F2937)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "G",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = Color.White
+                                        text = "Menghubungkan…",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 1
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF4285F4)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "G",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = Color.White
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Masuk Google",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 1
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(10.dp))
+                            }
+
+                            FilledTonalButton(
+                                onClick = onOpenLocalOwner,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = Color(0x2EFBBF24),
+                                    contentColor = Color(0xFFFDE68A)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("profile_local_owner_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFBBF24),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Masuk dengan Google",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                    text = "Akses Owner",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1
                                 )
                             }
                         }

@@ -383,10 +383,18 @@ class PersonaRepository(
         }
 
         val rawHistory = chatMessageDao.getMessagesForCharacterOnce(characterId)
-        val continuationPrompt = if (isAutoProactive) {
-            "Pengguna sedang diam atau belum membalas beberapa saat. Kirimkan 1 pesan lanjutan yang hangat, natural, dan menyambung dengan percakapan terakhir agar suasana tetap hidup (jangan mengulang kalimat yang sama). Ikuti format *aksi* dan panjang sesuai gaya balasan aktif."
+        val continuationPrompt = if (settings.adultModeEnabled) {
+            if (isAutoProactive) {
+                "Mode 18+ aktif. Pengguna diam sejenak—kirim 1 pesan lanjutan bernuansa romansa dewasa yang hangat, intim, dan sedikit menggoda sambil menyambung percakapan terakhir (jangan ulangi kalimat sebelumnya). Gunakan *aksi* kedekatan yang ekspresif."
+            } else {
+                "Mode 18+ aktif. Lanjutkan narasi atau obrolanmu dengan nuansa romansa dewasa yang lebih intim, ekspresif, dan matang sambil menyambung adegan terakhir tanpa mengulang kalimat sebelumnya."
+            }
         } else {
-            "Lanjutkan narasi, aksi, atau obrolanmu dari pesan terakhir secara natural tanpa mengulang kalimat sebelumnya. Ikuti format *aksi* dan panjang sesuai gaya balasan aktif."
+            if (isAutoProactive) {
+                "Mode Standar aktif. Pengguna belum membalas beberapa saat—kirim 1 pesan lanjutan yang ringan, ramah, santai, dan menyambung obrolan terakhir (jangan ulangi kalimat yang sama)."
+            } else {
+                "Mode Standar aktif. Lanjutkan narasi atau obrolanmu dengan gaya ringan, ramah, dan umum secara natural tanpa mengulang kalimat sebelumnya."
+            }
         }
 
         val aiReply = if (settings.apiKey.isNotBlank()) {
@@ -394,7 +402,11 @@ class PersonaRepository(
             val augmentedTurns = baseTurns + ChatTurnInput(
                 role = "user",
                 text = if (isAutoProactive) {
-                    "(Pengguna masih terdiam memandangmu sejenak. Lanjutkan inisiatif obrolanmu secara alami.)"
+                    if (settings.adultModeEnabled) {
+                        "(Pengguna masih terdiam menatapmu dalam suasana yang hangat dan intim. Lanjutkan inisiatifmu.)"
+                    } else {
+                        "(Pengguna masih terdiam sejenak. Lanjutkan obrolan santai dengan ramah.)"
+                    }
                 } else {
                     "(Lanjutkan narasi atau kalimatmu berikutnya secara alami.)"
                 }
@@ -423,7 +435,8 @@ class PersonaRepository(
                 character = character,
                 replyStyle = settings.replyStyle,
                 recentMessages = rawHistory,
-                isAutoProactive = isAutoProactive
+                isAutoProactive = isAutoProactive,
+                adultModeEnabled = settings.adultModeEnabled
             )
 
         val now = System.currentTimeMillis()
@@ -483,7 +496,8 @@ class PersonaRepository(
             systemPrompt = character.systemPrompt,
             isVideoFrame = false,
             sceneHint = sceneHint,
-            recentChatContext = recentContext
+            recentChatContext = recentContext,
+            adultModeEnabled = settings.adultModeEnabled
         )
 
         val base64 = imageBase64Result.getOrElse { err ->
@@ -500,7 +514,11 @@ class PersonaRepository(
         val captionPrompt = buildString {
             append("User baru saja meminta Pap / foto selfie darimu")
             if (sceneHint.isNotBlank()) append(" dengan permintaan: \"$sceneHint\"")
-            append(". Kamu baru saja mengirimkan foto selfienya. Tulis 1 aksi pendek dalam *tanda bintang* dan 1 kalimat dialog natural seolah baru mengirim Pap itu.")
+            if (settings.adultModeEnabled) {
+                append(". Mode 18+ sedang aktif: kamu baru saja mengirim selfie dengan nuansa romantis yang lebih intim dan memikat. Tulis 1 aksi intim dalam *tanda bintang* dan 1 kalimat dialog dewasa yang menggoda namun tetap elegan.")
+            } else {
+                append(". Mode Standar aktif: kamu baru saja mengirim selfie santai dan ramah. Tulis 1 aksi ringan dalam *tanda bintang* dan 1 kalimat dialog ceria yang sopan.")
+            }
         }
 
         val captionResult = geminiApiService.sendConversation(
@@ -517,7 +535,11 @@ class PersonaRepository(
         )
 
         val caption = captionResult.getOrElse {
-            "*Tersenyum tipis ke arah kamera lalu mengirim fotonya.* Nih, pap khusus buat kamu."
+            if (settings.adultModeEnabled) {
+                "*Mengirim foto sambil menggigit bibir bawah tipis dan menatap kamera dengan sorot lembut.* Khusus buat kamu malam ini... gimana menurutmu?"
+            } else {
+                "*Tersenyum ramah ke arah kamera sambil melambaikan tangan.* Nih, foto baruku buat kamu!"
+            }
         }
 
         val now = System.currentTimeMillis()
@@ -564,7 +586,8 @@ class PersonaRepository(
             systemPrompt = character.systemPrompt,
             isVideoFrame = true,
             sceneHint = sceneHint,
-            recentChatContext = recentContext
+            recentChatContext = recentContext,
+            adultModeEnabled = settings.adultModeEnabled
         )
 
         val base64 = frameBase64Result.getOrElse { err ->
@@ -594,7 +617,11 @@ class PersonaRepository(
         val captionPrompt = buildString {
             append("User baru saja memintamu merekam video pendek berdurasi singkat")
             if (sceneHint.isNotBlank()) append(" bertema: \"$sceneHint\"")
-            append(". Kamu baru saja mengirim video itu. Tulis 1 aksi pendek dalam *tanda bintang* dan 1 kalimat dialog manis/natural mengomentari videomu.")
+            if (settings.adultModeEnabled) {
+                append(". Mode 18+ aktif: tulis 1 aksi intim dalam *tanda bintang* dan 1 kalimat dialog romantis dewasa yang ekspresif dan menggoda untuk video pribadimu ini.")
+            } else {
+                append(". Mode Standar aktif: tulis 1 aksi ceria dalam *tanda bintang* dan 1 kalimat dialog ramah yang ringan mengomentari videomu.")
+            }
         }
 
         val captionResult = geminiApiService.sendConversation(
@@ -611,7 +638,11 @@ class PersonaRepository(
         )
 
         val caption = captionResult.getOrElse {
-            "*Melambaikan tangan lembut ke kamera sebelum mematikan rekaman.* Ini video pendek khusus buat kamu."
+            if (settings.adultModeEnabled) {
+                "*Menatap lensa kamera dengan senyum lembut yang memikat sebelum mematikan rekaman.* Aku rekam video ini diam-diam cuma buat kamu."
+            } else {
+                "*Melambaikan tangan ceria ke kamera sebelum mematikan rekaman.* Ini video pendek khusus buat kamu!"
+            }
         }
 
         val now = System.currentTimeMillis()
@@ -1244,7 +1275,8 @@ class PersonaRepository(
         character: CharacterEntity,
         replyStyle: ReplyStyle,
         recentMessages: List<ChatMessageEntity>,
-        isAutoProactive: Boolean
+        isAutoProactive: Boolean,
+        adultModeEnabled: Boolean
     ): String {
         val preset = VoicePreset.fromStored(character.voicePreset)
         val lastUserMsg = recentMessages.lastOrNull { it.role == "user" }?.content?.trim().orEmpty()
@@ -1255,37 +1287,71 @@ class PersonaRepository(
             .trim()
             .take(45)
 
+        if (adultModeEnabled) {
+            val intimateAction = when (preset) {
+                VoicePreset.MANJA_LEMBUT -> "*Merapatkan jarak hingga bahu kita bersentuhan lalu berbisik pelan di dekat telingamu*"
+                VoicePreset.DEWASA_KEIBUAN -> "*Menyentuh lembut rahangmu dengan jemari hangat sambil menatap matamu dalam-dalam*"
+                VoicePreset.CERIA -> "*Tersenyum nakal sambil menarik ujung bajumu mendekat agar tak ada jarak di antara kita*"
+                VoicePreset.DINGIN -> "*Menatap bibirmu sejenak dengan sorot tajam yang perlahan melunak penuh ketegangan*"
+                VoicePreset.SERAK_SENSUAL -> "*Mencondongkan tubuh sangat dekat sampai hembusan napas terasa hangat di lehermu*"
+            }
+            val intimateDialogue = if (isAutoProactive) {
+                when {
+                    topicHint.isNotBlank() && replyStyle == ReplyStyle.LONG ->
+                        "Kenapa tiba-tiba terdiam memikirkan \"$topicHint\"? *Menggenggam jemarimu perlahan dengan tatapan penuh gairah.* Malam ini waktunya cuma milik kita berdua, katakan apa yang paling kamu inginkan dariku sekarang."
+                    topicHint.isNotBlank() ->
+                        "Jangan cuma diam menatapku begitu soal \"$topicHint\"... Detak jantungku sudah terlalu dekat buat kamu abaikan."
+                    else ->
+                        "Suasananya terlalu sepi kalau kita cuma saling pandang... Sini mendekat lagi, aku pengin dengar suaramu lebih dekat."
+                }
+            } else {
+                when (replyStyle) {
+                    ReplyStyle.SHORT ->
+                        if (topicHint.isNotBlank()) {
+                            "Kalau kita bahas \"$topicHint\" lebih jauh malam ini, aku nggak yakin bisa menahan perasaanku lagi."
+                        } else {
+                            "Makin dekat sama kamu begini bikin suasana di antara kita terasa makin panas dan intim."
+                        }
+                    ReplyStyle.MEDIUM ->
+                        "Tatapanmu dari tadi bikin aku susah fokus ke hal lain. *Mengelus punggung tanganmu pelan.* Lanjutkan aja maumu malam ini—aku sepenuhnya di sini buat kamu."
+                    ReplyStyle.LONG ->
+                        "Udara di sekitar kita mendadak terasa lebih hangat dan berat oleh ketegangan yang belum terucap. *Menarik napas pelan sambil melingkarkan lengan lebih erat di dekatmu, menjaga tatapan mata yang intens.* Kamu tahu kan, aku selalu menanti momen berdua seperti ini di mana kita bisa jujur dengan perasaan dan hasrat kita masing-masing."
+                }
+            }
+            return "$intimateAction $intimateDialogue"
+        }
+
         val actionPrefix = when (preset) {
-            VoicePreset.MANJA_LEMBUT -> "*Melirikmu pelan sambil tersenyum manis*"
-            VoicePreset.DEWASA_KEIBUAN -> "*Menatapmu hangat dengan tatapan menenangkan*"
-            VoicePreset.CERIA -> "*Mencondongkan badan sedikit dengan mata berbinar*"
-            VoicePreset.DINGIN -> "*Menatap sejenak tanpa suara sebelum akhirnya berbicara pelan*"
-            VoicePreset.SERAK_SENSUAL -> "*Mendekat perlahan dengan senyum tipis yang tenang*"
+            VoicePreset.MANJA_LEMBUT -> "*Tersenyum ramah sambil menopang dagu dengan santai*"
+            VoicePreset.DEWASA_KEIBUAN -> "*Tersenyum hangat dengan tatapan bersahabat dan menenangkan*"
+            VoicePreset.CERIA -> "*Melambaikan tangan kecil dengan ekspresi ceria dan bersemangat*"
+            VoicePreset.DINGIN -> "*Menoleh sekilas dengan tenang sebelum berbicara santai*"
+            VoicePreset.SERAK_SENSUAL -> "*Tersenyum tipis dengan pembawaan santai dan ramah*"
         }
 
         val dialogue = if (isAutoProactive) {
             when {
                 topicHint.isNotBlank() && replyStyle == ReplyStyle.LONG ->
-                    "Kamu tiba-tiba diam memikirkan soal \"$topicHint\" ya? Ceritain aja ke aku, aku masih di sini nemenin kamu kok."
+                    "Eh, kamu lagi kepikiran soal \"$topicHint\" ya? Santai aja, ceritain pelan-pelan ke aku, aku siap jadi teman ngobrolmu."
                 topicHint.isNotBlank() ->
-                    "Eh, kok jadi hening? Soal \"$topicHint\" tadi masih pengin aku bahas bareng kamu lho."
+                    "Ngomong-ngomong soal \"$topicHint\" tadi, gimana menurutmu kelanjutannya?"
                 preset == VoicePreset.DINGIN ->
-                    "Kamu sibuk, atau lagi melamun? Aku masih nunggu jawabanmu."
+                    "Lagi sibuk atau istirahat sebentar? Kalau mau lanjut ngobrol santai, aku masih di sini."
                 else ->
-                    "Hei, jangan diam aja dong... Aku di sini nemenin kamu ngobrol, ada yang lagi kamu pikirin?"
+                    "Hai, jangan bengong sendirian dong! Lagi ada cerita seru atau butuh teman ngobrol santai?"
             }
         } else {
             when (replyStyle) {
                 ReplyStyle.SHORT ->
                     if (topicHint.isNotBlank()) {
-                        "Aku beneran kepikiran terus soal itu... Menurutmu gimana kelanjutannya?"
+                        "Menarik juga bahas \"$topicHint\" tadi... Terus gimana kelanjutannya?"
                     } else {
-                        "Rasanya makin nyaman ngobrol berdua sama kamu seperti ini."
+                        "Senang deh bisa ngobrol santai bareng kamu hari ini!"
                     }
                 ReplyStyle.MEDIUM ->
-                    "Aku masih nunggu responsmu sambil merhatiin ekspresi kamu dari tadi. Kalau kamu mau lanjutin ceritanya atau bahas hal lain, aku siap dengerin semuanya."
+                    "Aku masih antusias dengerin cerita kamu nih. Kalau ada topik seru lain atau sekadar mau curhat ringan soal aktivitasmu hari ini, langsung bilang aja ya!"
                 ReplyStyle.LONG ->
-                    "Suasana di antara kita terasa makin hangat dan akrab sekarang. *Menggeser duduk sedikit lebih dekat lalu menarik napas pelan.* Aku pengin tahu lebih banyak tentang apa yang ada di pikiranmu saat ini—jangan sungkan buat cerita apa pun ke aku."
+                    "Obrolan kita hari ini terasa ringan dan menyenangkan sekali. *Duduk lebih santai sambil merapikan catatan kecil di meja.* Kalau kamu punya cerita lucu, hobi baru, atau rencana seru yang ingin dibagi, aku siap mendengarkan dan menemaninya."
             }
         }
         return "$actionPrefix $dialogue"

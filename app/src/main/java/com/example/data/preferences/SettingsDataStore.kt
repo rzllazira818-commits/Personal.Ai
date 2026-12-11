@@ -286,7 +286,7 @@ class SettingsDataStore(private val context: Context) {
         val has30DayPass = expiresAtMillis > now
         val hasAdultPass = ownerBypass || vipUnlocked || has30DayPass
         val effectiveAdultEnabled = if (ownerBypass) {
-            true
+            prefs[keyAdultMode] ?: true
         } else {
             (prefs[keyAdultMode] ?: false) && hasAdultPass
         }
@@ -512,6 +512,16 @@ class SettingsDataStore(private val context: Context) {
             prefs[keyUserAccountId] = deriveGoogleAccountId(cleanUid, cleanEmail)
 
             if (isOwnerGoogle) {
+                prefs[keyVipUnlocked] = true
+                prefs[keyAdultModePurchased] = true
+                prefs[keyAgeVerified] = true
+                if (prefs[keyAdultMode] == null) {
+                    prefs[keyAdultMode] = true
+                }
+                val currentBal = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
+                if (currentBal < DiamondEconomy.OWNER_DEVELOPER_DIAMONDS) {
+                    prefs[keyDiamondBalance] = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
+                }
                 prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
                 prefs[keyEnergyCooldownUntil] = 0L
             } else {
@@ -657,6 +667,10 @@ class SettingsDataStore(private val context: Context) {
             prefs[keyAdultModePurchased] = true
             prefs[keyAgeVerified] = true
             prefs[keyAdultMode] = true
+            val currentBal = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
+            if (currentBal < DiamondEconomy.OWNER_DEVELOPER_DIAMONDS) {
+                prefs[keyDiamondBalance] = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
+            }
             prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
             prefs[keyEnergyCooldownUntil] = 0L
         }

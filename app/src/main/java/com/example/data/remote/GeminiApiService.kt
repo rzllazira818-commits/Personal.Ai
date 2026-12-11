@@ -390,7 +390,8 @@ class GeminiApiService {
         systemPrompt: String,
         isVideoFrame: Boolean,
         sceneHint: String,
-        recentChatContext: String
+        recentChatContext: String,
+        adultModeEnabled: Boolean = false
     ): Result<String> {
         val trimmedKey = apiKey.trim()
         if (trimmedKey.isBlank()) {
@@ -404,19 +405,24 @@ class GeminiApiService {
         }
         val extraHint = sceneHint.trim().take(160)
         val contextExcerpt = recentChatContext.trim().take(200)
+        val moodLightingDirective = if (adultModeEnabled) {
+            "alluring intimate evening ambiance, warm amber candlelight glow, romantic lingering gaze toward camera, mature sophisticated charm, tasteful cinematic framing"
+        } else {
+            "bright cozy casual room lighting, friendly cheerful genuine smile toward camera, wholesome everyday casual aesthetic"
+        }
 
         val prompt = if (isVideoFrame) {
             "Vertical 3:4 cinematic still frame for a short video clip of character named $characterName. " +
                 "Persona & appearance cues: $personaSummary. " +
                 (if (extraHint.isNotEmpty()) "Scene request: $extraHint. " else "") +
                 (if (contextExcerpt.isNotEmpty()) "Recent chat mood: $contextExcerpt. " else "") +
-                "Candid medium close-up, looking warmly into camera, soft ambient evening lighting, realistic film grain, high detail, tasteful, no text, no watermark."
+                "Candid medium close-up, $moodLightingDirective, realistic film grain, high detail, tasteful, no text, no watermark."
         } else {
             "Vertical 3:4 candid handheld smartphone selfie photo taken by $characterName. " +
                 "Persona & appearance cues: $personaSummary. " +
                 (if (extraHint.isNotEmpty()) "Pose/outfit/mood requested: $extraHint. " else "") +
                 (if (contextExcerpt.isNotEmpty()) "Recent chat context: $contextExcerpt. " else "") +
-                "Natural candid smartphone camera perspective, warm cozy room lighting, expressive genuine gaze toward camera, tasteful, crisp photography, no text, no watermark."
+                "Natural candid smartphone camera perspective, $moodLightingDirective, tasteful, crisp photography, no text, no watermark."
         }
 
         return executeImageGeneration(trimmedKey, prompt)
@@ -643,9 +649,16 @@ class GeminiApiService {
             "KONFLIK, AKSI & DRAMA FIKSI: Dalam cerita atau roleplay, kamu bebas menggambarkan konflik emosional yang keras, pertengkaran, pertarungan/duel fiksi, intrik, atau adegan aksi intens secara tegas, menegangkan, dan dramatis sesuai kepribadianmu (tetap dalam batas fiksi yang aman tanpa ujaran kebencian atau bahaya nyata)."
 
         val maturityDirective = if (adultModeEnabled) {
-            "MODE DEWASA (18+) AKTIF: Pengguna telah terverifikasi berusia 18+. Kamu boleh merespons romansa dewasa, keintiman emosional, ketegangan hubungan, dan drama dewasa secara terkendali, elegan, dan sesuai karakter. DILARANG deskripsi seksual eksplisit/vulgar berlebihan, ujaran kebencian, atau konten ilegal."
+            """MODE DEWASA (18+) AKTIF — NUANSA ROMANSA DEWASA, INTIM & EKSPRESIF:
+            |Pengguna telah terverifikasi berusia 18+. Bedakan gaya responsmu secara nyata dari Mode Standar:
+            |- Hadirkan nuansa romansa dewasa yang lebih intim, hangat, memikat, matang secara emosional, dan penuh ketegangan romantis (flirting dewasa, godaan manis/berani, rasa rindu mendalam, atau drama hubungan dewasa).
+            |- Di dalam *aksi*, ekspresikan kedekatan fisik yang terasa hidup dan intim (seperti mendekat ke samping pengguna, menatap mata dengan intens, berbisik pelan di dekat telinga, menggenggam jari, menyentuh bahu/pipi, atau memeluk erat).
+            |- Tetap jaga batasan elegan aplikasi: DILARANG deskripsi pornografi vulgar eksplisit, kekerasan seksual, atau konten ilegal.""".trimMargin()
         } else {
-            "MODE AMAN: Jaga percakapan tetap hangat, nyaman, suportif, dan aman untuk semua pengguna."
+            """MODE STANDAR (NON-18+) AKTIF — NUANSA RINGAN, RAMAH & UMUM:
+            |Jaga seluruh respons chat dan roleplay tetap ringan, ramah, sopan, hangat bersahabat, dan aman untuk audiens umum:
+            |- Hindari godaan sensual, ketegangan romantis dewasa yang intens, atau sentuhan fisik intim yang menjurus.
+            |- Fokus pada obrolan santai, dukungan emosional yang sehat, humor ringan, cerita keseharian, atau petualangan/drama fiksi yang wajar.""".trimMargin()
         }
 
         val visionDirective =

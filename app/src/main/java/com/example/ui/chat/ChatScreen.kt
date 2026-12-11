@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Image
@@ -71,6 +72,7 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
@@ -749,6 +751,37 @@ fun ChatScreen(
                             modifier = Modifier.testTag("chat_reply_style_${styleOption.name.lowercase()}")
                         )
                     }
+
+                    AssistChip(
+                        onClick = onOpenSettings,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (uiState.adultModeEnabled) {
+                                    Icons.Rounded.Favorite
+                                } else {
+                                    Icons.Rounded.VerifiedUser
+                                },
+                                contentDescription = null,
+                                tint = if (uiState.adultModeEnabled) Color(0xFFF472B6) else Color(0xFF38BDF8),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (uiState.adultModeEnabled) "18+ Romansa" else "Standar",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = if (uiState.adultModeEnabled) Color(0x992A1228) else Color(0x99101726),
+                            labelColor = if (uiState.adultModeEnabled) Color(0xFFFBCFE8) else Color(0xFFBAE6FD)
+                        ),
+                        border = AssistChipDefaults.assistChipBorder(
+                            enabled = true,
+                            borderColor = if (uiState.adultModeEnabled) Color(0x88F472B6) else Color(0x5538BDF8)
+                        ),
+                        modifier = Modifier.testTag("chat_maturity_mode_chip")
+                    )
                 }
 
                 Box(
