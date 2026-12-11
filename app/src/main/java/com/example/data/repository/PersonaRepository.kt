@@ -671,7 +671,8 @@ class PersonaRepository(
 
     suspend fun isCharacterPhoneUnlocked(characterId: String): Boolean {
         val settings = settingsDataStore.getSettingsOnce()
-        return settings.isOwnerAccount || settings.isVipUnlocked || settings.ownedServerItems.contains("phone_unlocked:$characterId")
+        val itemKey = "phone_unlocked:$characterId"
+        return settings.isOwnerAccount || settings.isVipUnlocked || settings.isOwnerBypass || settings.ownedServerItems.contains(itemKey)
     }
 
     suspend fun unlockCharacterPhoneOnce(characterId: String): Result<Unit> {
@@ -679,14 +680,20 @@ class PersonaRepository(
         if (settings.apiKey.isBlank()) {
             return Result.failure(MissingAiAccessKeyException())
         }
-        if (settings.isOwnerAccount || settings.isVipUnlocked || settings.ownedServerItems.contains("phone_unlocked:$characterId")) {
+        val itemKey = "phone_unlocked:$characterId"
+        if (isCharacterPhoneUnlocked(characterId)) {
+            settingsDataStore.recordOwnedItem(itemKey)
             return Result.success(Unit)
         }
-        return spendDiamondsAuthoritative(
-            amount = DiamondEconomy.COST_OPEN_PHONE,
-            itemKey = "phone_unlocked:$characterId",
+        val cost = if (settings.isOwnerAccount || settings.isVipUnlocked) 0 else DiamondEconomy.COST_OPEN_PHONE
+        val spendResult = spendDiamondsAuthoritative(
+            amount = cost,
+            itemKey = itemKey,
             actionLabel = "Buka HP Pribadi Karakter (Permanen)"
-        ).map { Unit }
+        )
+        return spendResult.mapCatching {
+            settingsDataStore.recordOwnedItem(itemKey)
+        }
     }
 
     private suspend fun buildChatTurnInputs(history: List<ChatMessageEntity>): List<ChatTurnInput> {
@@ -1212,20 +1219,30 @@ class PersonaRepository(
         actionLabel: String
     ): Result<Int> {
         val settings = settingsDataStore.getSettingsOnce()
+        if (!itemKey.isNullOrBlank()) {
+            settingsDataStore.recordOwnedItem(itemKey)
+        }
         val token = settings.authToken
-        return if (!token.isNullOrBlank()) {
-            velvetBackendApi.spendOrUnlockItem(
+        return if (!token.isNullOrBlank() && !token.startsWith("owner_token_local")) {
+            val remoteRes = velvetBackendApi.spendOrUnlockItem(
                 baseUrl = settings.backendBaseUrl,
                 token = token,
                 amount = amount,
                 itemKey = itemKey,
                 actionLabel = actionLabel
-            ).mapCatching { resp ->
+            )
+            if (remoteRes.isSuccess) {
+                val resp = remoteRes.getOrThrow()
                 settingsDataStore.applyServerAccountSnapshot(resp.account)
-                resp.balance
+                if (!itemKey.isNullOrBlank()) {
+                    settingsDataStore.recordOwnedItem(itemKey)
+                }
+                Result.success(resp.balance)
+            } else {
+                settingsDataStore.spendDiamonds(amount = amount, actionLabel = actionLabel, itemKey = itemKey)
             }
         } else {
-            settingsDataStore.spendDiamonds(amount = amount, actionLabel = actionLabel)
+            settingsDataStore.spendDiamonds(amount = amount, actionLabel = actionLabel, itemKey = itemKey)
         }
     }
 

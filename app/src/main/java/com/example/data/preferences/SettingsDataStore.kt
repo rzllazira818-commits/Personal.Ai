@@ -214,7 +214,9 @@ data class AppSettings(
         get() = isGoogleSignedIn && googleEmail.equals(OWNER_EMAIL, ignoreCase = true)
 
     val isOwnerAccount: Boolean
-        get() = isOwnerBypass || isOwnerGoogleAccount || (isAccountSignedIn && accountEmail.equals(OWNER_EMAIL, ignoreCase = true))
+        get() = isOwnerBypass || isVipUnlocked || isOwnerGoogleAccount ||
+                (isAccountSignedIn && accountEmail.equals(OWNER_EMAIL, ignoreCase = true)) ||
+                userAccountId.equals(OWNER_ACCOUNT_ID, ignoreCase = true)
 
     val hasActiveAdultAccess: Boolean
         get() = isOwnerAccount || isVipUnlocked || (adultModePurchased && adultModeExpiresAtMillis > System.currentTimeMillis())
@@ -487,13 +489,16 @@ class SettingsDataStore(private val context: Context) {
 
     private fun isOwnerPrefs(prefs: Preferences): Boolean {
         val pinBypass = prefs[keyOwnerBypass] == true
+        val vipUnlocked = prefs[keyVipUnlocked] == true
         val googleSignedIn = prefs[keyGoogleSignedIn] == true
         val googleEmail = prefs[keyGoogleEmail]?.trim().orEmpty()
         val hasToken = prefs[keyAuthToken]?.isNotBlank() == true
         val accountEmail = prefs[keyAccountEmail]?.trim().orEmpty()
+        val accountId = prefs[keyUserAccountId]?.trim().orEmpty()
         val isOwnerGoogle = googleSignedIn && googleEmail.equals(AppSettings.OWNER_EMAIL, ignoreCase = true)
-        val isOwnerAccount = hasToken && accountEmail.equals(AppSettings.OWNER_EMAIL, ignoreCase = true)
-        return pinBypass || isOwnerGoogle || isOwnerAccount
+        val isOwnerAccount = (hasToken || isOwnerGoogle) && accountEmail.equals(AppSettings.OWNER_EMAIL, ignoreCase = true)
+        val isOwnerId = accountId.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
+        return pinBypass || vipUnlocked || isOwnerGoogle || isOwnerAccount || isOwnerId
     }
 
     private fun ensureGuestAccountId(prefs: androidx.datastore.preferences.core.MutablePreferences): String {
@@ -880,14 +885,36 @@ class SettingsDataStore(private val context: Context) {
         return updated
     }
 
-    suspend fun spendDiamonds(amount: Int, actionLabel: String): Result<Int> {
-        if (amount <= 0) return Result.success(getSettingsOnce().diamondBalance)
+    suspend fun recordOwnedItem(itemKey: String) {
+        val clean = itemKey.trim()
+        if (clean.isBlank()) return
+        context.settingsDataStore.edit { prefs ->
+            val current = prefs[keyOwnedServerItems].orEmpty().toMutableSet()
+            if (!current.contains(clean)) {
+                current.add(clean)
+                prefs[keyOwnedServerItems] = current
+            }
+        }
+    }
+
+    suspend fun spendDiamonds(
+        amount: Int,
+        actionLabel: String,
+        itemKey: String? = null
+    ): Result<Int> {
+        val cleanKey = itemKey?.trim()?.takeIf { it.isNotBlank() }
+        if (amount <= 0 && cleanKey.isNullOrBlank()) return Result.success(getSettingsOnce().diamondBalance)
         var newBalance = 0
         var insufficient = false
         var currentBalance = 0
 
         context.settingsDataStore.edit { prefs ->
             syncOwnerPrefsIfMatched(prefs)
+            if (cleanKey != null) {
+                val currentOwned = prefs[keyOwnedServerItems].orEmpty().toMutableSet()
+                currentOwned.add(cleanKey)
+                prefs[keyOwnedServerItems] = currentOwned
+            }
             if (isOwnerPrefs(prefs) || (prefs[keyVipUnlocked] == true)) {
                 newBalance = maxOf(prefs[keyDiamondBalance] ?: 0, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
                 return@edit

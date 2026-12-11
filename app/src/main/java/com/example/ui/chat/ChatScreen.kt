@@ -1149,7 +1149,7 @@ fun ChatScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Mengakses HP pribadi karakter memerlukan $cost Diamond untuk menyinkronkan chat rahasia, diary, voice memo, dan GPS secara langsung.",
+                        text = "Membuka HP pribadi ${character.name} hanya dikenakan biaya 1x saja secara permanen ($cost Diamond). Setelah terbuka, Anda dapat membuka HP ${character.name} kapan saja secara gratis tanpa bayar lagi.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1181,7 +1181,7 @@ fun ChatScreen(
                     ) {
                         Icon(Icons.Rounded.Diamond, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Buka ($cost 💎)")
+                        Text("Buka Permanen ($cost 💎)")
                     }
                 } else {
                     Button(
