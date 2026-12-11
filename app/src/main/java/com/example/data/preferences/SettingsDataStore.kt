@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import java.security.MessageDigest
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -182,10 +183,17 @@ data class AppSettings(
     val userName: String = "Pengguna Velvet",
     val userBio: String = "Mencari teman ngobrol hangat & cerita roleplay seru.",
     val userAvatarPath: String? = null,
-    val userAccountId: String = "VC-104829"
+    val userAccountId: String = "VC-104829",
+    val googleEmail: String? = null,
+    val googleUid: String? = null,
+    val googlePhotoUrl: String? = null,
+    val isGoogleSignedIn: Boolean = false
 ) {
+    val isOwnerGoogleAccount: Boolean
+        get() = isGoogleSignedIn && googleEmail.equals(OWNER_EMAIL, ignoreCase = true)
+
     val isOwnerAccount: Boolean
-        get() = isOwnerBypass || userAccountId.equals(OWNER_ACCOUNT_ID, ignoreCase = true)
+        get() = isOwnerBypass || isOwnerGoogleAccount
 
     val hasActiveAdultAccess: Boolean
         get() = isOwnerAccount || isVipUnlocked || (adultModePurchased && adultModeExpiresAtMillis > System.currentTimeMillis())
@@ -211,6 +219,7 @@ data class AppSettings(
         const val DEFAULT_TEMPERATURE = 0.8f
         const val OWNER_SECRET_PIN = "1101"
         const val OWNER_ACCOUNT_ID = "VC-275918"
+        const val OWNER_EMAIL = "rzl.lazira818@gmail.com"
         const val ADULT_VERIFICATION_CODE = "VELVET18OK"
         val AVAILABLE_MODELS = listOf(MODEL_FLASH_LITE)
     }
@@ -247,6 +256,11 @@ class SettingsDataStore(private val context: Context) {
     private val keyUserBio = stringPreferencesKey("user_profile_bio")
     private val keyUserAvatarPath = stringPreferencesKey("user_profile_avatar_path")
     private val keyUserAccountId = stringPreferencesKey("user_profile_account_id")
+    private val keyGuestAccountId = stringPreferencesKey("guest_local_account_id")
+    private val keyGoogleSignedIn = booleanPreferencesKey("google_signed_in")
+    private val keyGoogleUid = stringPreferencesKey("google_account_uid")
+    private val keyGoogleEmail = stringPreferencesKey("google_account_email")
+    private val keyGooglePhotoUrl = stringPreferencesKey("google_account_photo_url")
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val storedModel = prefs[keyModelName]
@@ -261,9 +275,12 @@ class SettingsDataStore(private val context: Context) {
         val isSameDay = storedDate == today
 
         val now = System.currentTimeMillis()
-        val storedAccountId = prefs[keyUserAccountId]?.takeIf { it.isNotBlank() } ?: "VC-104829"
-        val isMatchedOwnerId = storedAccountId.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
-        val ownerBypass = (prefs[keyOwnerBypass] ?: false) || isMatchedOwnerId
+        val googleSignedIn = prefs[keyGoogleSignedIn] ?: false
+        val googleEmail = prefs[keyGoogleEmail]?.takeIf { it.isNotBlank() }
+        val googleUid = prefs[keyGoogleUid]?.takeIf { it.isNotBlank() }
+        val googlePhotoUrl = prefs[keyGooglePhotoUrl]?.takeIf { it.isNotBlank() }
+
+        val ownerBypass = isOwnerPrefs(prefs)
         val vipUnlocked = (prefs[keyVipUnlocked] ?: false) || ownerBypass
         val expiresAtMillis = prefs[keyAdultModeExpiresAt] ?: 0L
         val has30DayPass = expiresAtMillis > now
@@ -296,6 +313,16 @@ class SettingsDataStore(private val context: Context) {
             storedDiamonds
         }
 
+        val guestFallbackId = prefs[keyGuestAccountId]?.takeIf {
+            it.isNotBlank() && !it.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
+        } ?: "VC-104829"
+        val rawAccountId = prefs[keyUserAccountId]?.takeIf { it.isNotBlank() }
+        val nonOwnerId = if (rawAccountId != null && !rawAccountId.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)) {
+            rawAccountId
+        } else {
+            guestFallbackId
+        }
+
         AppSettings(
             apiKey = prefs[keyApiKey].orEmpty(),
             modelName = validModel,
@@ -321,7 +348,11 @@ class SettingsDataStore(private val context: Context) {
             userName = prefs[keyUserName]?.takeIf { it.isNotBlank() } ?: "Pengguna Velvet",
             userBio = prefs[keyUserBio] ?: "Mencari teman ngobrol hangat & cerita roleplay seru.",
             userAvatarPath = prefs[keyUserAvatarPath],
-            userAccountId = if (ownerBypass) AppSettings.OWNER_ACCOUNT_ID else storedAccountId
+            userAccountId = if (ownerBypass) AppSettings.OWNER_ACCOUNT_ID else nonOwnerId,
+            googleEmail = googleEmail,
+            googleUid = googleUid,
+            googlePhotoUrl = googlePhotoUrl,
+            isGoogleSignedIn = googleSignedIn && googleEmail != null
         )
     }
 
@@ -368,16 +399,70 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
+    private fun generateNonOwnerAccountId(): String {
+        var randomNum: Int
+        do {
+            randomNum = kotlin.random.Random.nextInt(100000, 999999)
+        } while ("VC-$randomNum".equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true))
+        return "VC-$randomNum"
+    }
+
+    private fun deriveGoogleAccountId(uid: String, email: String): String {
+        if (email.trim().equals(AppSettings.OWNER_EMAIL, ignoreCase = true)) {
+            return AppSettings.OWNER_ACCOUNT_ID
+        }
+        val seed = "${uid.trim()}:${email.trim().lowercase(Locale.US)}"
+        val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
+        val rawInt = ((digest[0].toInt() and 0x7F) shl 24) or
+            ((digest[1].toInt() and 0xFF) shl 16) or
+            ((digest[2].toInt() and 0xFF) shl 8) or
+            (digest[3].toInt() and 0xFF)
+        var num = 100000 + (rawInt % 900000)
+        if ("VC-$num".equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)) {
+            num = if (num >= 999999) 100000 else num + 1
+        }
+        return "VC-$num"
+    }
+
+    private fun isOwnerPrefs(prefs: Preferences): Boolean {
+        val pinBypass = prefs[keyOwnerBypass] == true
+        val googleSignedIn = prefs[keyGoogleSignedIn] == true
+        val googleEmail = prefs[keyGoogleEmail]?.trim().orEmpty()
+        val isOwnerGoogle = googleSignedIn && googleEmail.equals(AppSettings.OWNER_EMAIL, ignoreCase = true)
+        return pinBypass || isOwnerGoogle
+    }
+
+    private fun ensureGuestAccountId(prefs: androidx.datastore.preferences.core.MutablePreferences): String {
+        val existingGuest = prefs[keyGuestAccountId]?.trim().orEmpty()
+        if (existingGuest.isNotBlank() && !existingGuest.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)) {
+            return existingGuest
+        }
+        val existingUser = prefs[keyUserAccountId]?.trim().orEmpty()
+        val resolved = if (
+            existingUser.isNotBlank() &&
+            !existingUser.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
+        ) {
+            existingUser
+        } else {
+            generateNonOwnerAccountId()
+        }
+        prefs[keyGuestAccountId] = resolved
+        return resolved
+    }
+
     suspend fun ensureUserAccountId() {
         context.settingsDataStore.edit { prefs ->
-            if (prefs[keyUserAccountId].isNullOrBlank()) {
-                var randomNum: Int
-                do {
-                    randomNum = kotlin.random.Random.nextInt(100000, 999999)
-                } while ("VC-$randomNum" == AppSettings.OWNER_ACCOUNT_ID)
-                prefs[keyUserAccountId] = "VC-$randomNum"
+            val guestId = ensureGuestAccountId(prefs)
+            if (isOwnerPrefs(prefs)) {
+                prefs[keyUserAccountId] = AppSettings.OWNER_ACCOUNT_ID
+                prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
+                prefs[keyEnergyCooldownUntil] = 0L
+            } else {
+                val current = prefs[keyUserAccountId]?.trim().orEmpty()
+                if (current.isBlank() || current.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)) {
+                    prefs[keyUserAccountId] = guestId
+                }
             }
-            syncOwnerPrefsIfMatched(prefs)
         }
     }
 
@@ -388,19 +473,78 @@ class SettingsDataStore(private val context: Context) {
     }
 
     private fun syncOwnerPrefsIfMatched(prefs: androidx.datastore.preferences.core.MutablePreferences) {
-        val currentId = prefs[keyUserAccountId]?.trim().orEmpty()
-        val isOwner = currentId.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true) ||
-            (prefs[keyOwnerBypass] == true)
-        if (isOwner) {
+        val guestId = ensureGuestAccountId(prefs)
+        if (isOwnerPrefs(prefs)) {
             prefs[keyUserAccountId] = AppSettings.OWNER_ACCOUNT_ID
-            prefs[keyOwnerBypass] = true
-            prefs[keyVipUnlocked] = true
-            prefs[keyAdultModePurchased] = true
-            prefs[keyAgeVerified] = true
-            prefs[keyAdultMode] = true
-            prefs[keyDiamondBalance] = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
             prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
             prefs[keyEnergyCooldownUntil] = 0L
+        } else if (prefs[keyUserAccountId].equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)) {
+            prefs[keyUserAccountId] = guestId
+        }
+    }
+
+    suspend fun saveGoogleSignInSession(
+        uid: String,
+        email: String,
+        displayName: String?,
+        photoUrl: String?
+    ): Boolean {
+        val cleanEmail = email.trim()
+        val cleanUid = uid.trim()
+        val isOwnerGoogle = cleanEmail.equals(AppSettings.OWNER_EMAIL, ignoreCase = true)
+
+        context.settingsDataStore.edit { prefs ->
+            ensureGuestAccountId(prefs)
+            prefs[keyGoogleSignedIn] = true
+            prefs[keyGoogleUid] = cleanUid
+            prefs[keyGoogleEmail] = cleanEmail
+            if (photoUrl.isNullOrBlank()) {
+                prefs.remove(keyGooglePhotoUrl)
+            } else {
+                prefs[keyGooglePhotoUrl] = photoUrl.trim()
+            }
+
+            val currentName = prefs[keyUserName]?.trim().orEmpty()
+            if (!displayName.isNullOrBlank() && (currentName.isEmpty() || currentName == "Pengguna Velvet")) {
+                prefs[keyUserName] = displayName.trim().take(32)
+            }
+
+            prefs[keyUserAccountId] = deriveGoogleAccountId(cleanUid, cleanEmail)
+
+            if (isOwnerGoogle) {
+                prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
+                prefs[keyEnergyCooldownUntil] = 0L
+            } else {
+                // Ordinary user account must never inherit Owner/VIP flags
+                prefs[keyOwnerBypass] = false
+                prefs[keyVipUnlocked] = false
+                val now = System.currentTimeMillis()
+                val has30DayPass = (prefs[keyAdultModeExpiresAt] ?: 0L) > now
+                if (!has30DayPass) {
+                    prefs[keyAdultMode] = false
+                    prefs[keyAdultModePurchased] = false
+                }
+            }
+        }
+        return isOwnerGoogle
+    }
+
+    suspend fun clearGoogleSignInSession() {
+        val now = System.currentTimeMillis()
+        context.settingsDataStore.edit { prefs ->
+            val guestId = ensureGuestAccountId(prefs)
+            prefs[keyGoogleSignedIn] = false
+            prefs.remove(keyGoogleUid)
+            prefs.remove(keyGoogleEmail)
+            prefs.remove(keyGooglePhotoUrl)
+            prefs[keyOwnerBypass] = false
+            prefs[keyVipUnlocked] = false
+            prefs[keyUserAccountId] = guestId
+            val has30DayPass = (prefs[keyAdultModeExpiresAt] ?: 0L) > now
+            if (!has30DayPass) {
+                prefs[keyAdultMode] = false
+                prefs[keyAdultModePurchased] = false
+            }
         }
     }
 
@@ -429,7 +573,7 @@ class SettingsDataStore(private val context: Context) {
         context.settingsDataStore.edit { prefs ->
             syncOwnerPrefsIfMatched(prefs)
             val vip = prefs[keyVipUnlocked] ?: false
-            val owner = prefs[keyOwnerBypass] ?: false
+            val owner = isOwnerPrefs(prefs)
             val expiresAt = prefs[keyAdultModeExpiresAt] ?: 0L
             if (!vip && !owner && expiresAt <= now) {
                 if (prefs[keyAdultMode] == true) {
@@ -447,7 +591,7 @@ class SettingsDataStore(private val context: Context) {
         context.settingsDataStore.edit { prefs ->
             syncOwnerPrefsIfMatched(prefs)
             val vip = prefs[keyVipUnlocked] ?: false
-            val owner = prefs[keyOwnerBypass] ?: false
+            val owner = isOwnerPrefs(prefs)
             val expiresAt = prefs[keyAdultModeExpiresAt] ?: 0L
             val hasAccess = vip || owner || expiresAt > now
 
@@ -472,7 +616,7 @@ class SettingsDataStore(private val context: Context) {
         context.settingsDataStore.edit { prefs ->
             syncOwnerPrefsIfMatched(prefs)
             val vip = prefs[keyVipUnlocked] ?: false
-            val owner = prefs[keyOwnerBypass] ?: false
+            val owner = isOwnerPrefs(prefs)
             val existingExpiresAt = prefs[keyAdultModeExpiresAt] ?: 0L
             currentBalance = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
 
@@ -506,13 +650,13 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun activateOwnerVipPermanent() {
         context.settingsDataStore.edit { prefs ->
+            ensureGuestAccountId(prefs)
             prefs[keyUserAccountId] = AppSettings.OWNER_ACCOUNT_ID
             prefs[keyVipUnlocked] = true
             prefs[keyOwnerBypass] = true
             prefs[keyAdultModePurchased] = true
             prefs[keyAgeVerified] = true
             prefs[keyAdultMode] = true
-            prefs[keyDiamondBalance] = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
             prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
             prefs[keyEnergyCooldownUntil] = 0L
         }
@@ -532,8 +676,8 @@ class SettingsDataStore(private val context: Context) {
             updated = current + amount
             prefs[keyDiamondBalance] = updated
             syncOwnerPrefsIfMatched(prefs)
-            if (prefs[keyOwnerBypass] == true) {
-                updated = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
+            if (isOwnerPrefs(prefs)) {
+                updated = maxOf(updated, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
             }
         }
         return updated
@@ -547,11 +691,8 @@ class SettingsDataStore(private val context: Context) {
 
         context.settingsDataStore.edit { prefs ->
             syncOwnerPrefsIfMatched(prefs)
-            val isOwner = (prefs[keyOwnerBypass] == true) ||
-                prefs[keyUserAccountId].equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
-            if (isOwner) {
+            if (isOwnerPrefs(prefs)) {
                 newBalance = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
-                prefs[keyDiamondBalance] = newBalance
                 return@edit
             }
             currentBalance = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
@@ -581,9 +722,7 @@ class SettingsDataStore(private val context: Context) {
 
         context.settingsDataStore.edit { prefs ->
             syncOwnerPrefsIfMatched(prefs)
-            val isOwner = (prefs[keyOwnerBypass] == true) ||
-                prefs[keyUserAccountId].equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
-            if (isOwner) {
+            if (isOwnerPrefs(prefs)) {
                 remainingAfter = DiamondEconomy.MAX_SESSION_ENERGY
                 return@edit
             }
@@ -631,9 +770,7 @@ class SettingsDataStore(private val context: Context) {
 
         context.settingsDataStore.edit { prefs ->
             syncOwnerPrefsIfMatched(prefs)
-            val isOwner = (prefs[keyOwnerBypass] == true) ||
-                prefs[keyUserAccountId].equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
-            if (isOwner) {
+            if (isOwnerPrefs(prefs)) {
                 prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
                 prefs[keyEnergyCooldownUntil] = 0L
                 finalBalance = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
@@ -792,8 +929,8 @@ class SettingsDataStore(private val context: Context) {
                 updatedBalance = cur + entry.reward
                 prefs[keyDiamondBalance] = updatedBalance
                 syncOwnerPrefsIfMatched(prefs)
-                if (prefs[keyOwnerBypass] == true) {
-                    updatedBalance = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
+                if (isOwnerPrefs(prefs)) {
+                    updatedBalance = maxOf(updatedBalance, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
                 }
             }
         }

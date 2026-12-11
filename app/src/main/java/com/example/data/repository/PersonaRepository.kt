@@ -990,6 +990,20 @@ class PersonaRepository(
 
     suspend fun syncOwnerByAccountIdIfMatched() = settingsDataStore.syncOwnerByAccountIdIfMatched()
 
+    suspend fun saveGoogleSignInSession(
+        uid: String,
+        email: String,
+        displayName: String?,
+        photoUrl: String?
+    ): Boolean = settingsDataStore.saveGoogleSignInSession(
+        uid = uid,
+        email = email,
+        displayName = displayName,
+        photoUrl = photoUrl
+    )
+
+    suspend fun clearGoogleSignInSession() = settingsDataStore.clearGoogleSignInSession()
+
     suspend fun skipEnergyCooldownWithDiamonds(): Result<Int> =
         settingsDataStore.skipEnergyCooldownWithDiamonds()
 

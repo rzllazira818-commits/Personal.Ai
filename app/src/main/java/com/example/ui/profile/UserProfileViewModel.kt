@@ -1,9 +1,13 @@
 package com.example.ui.profile
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.auth.GoogleSignInCancelledException
+import com.example.auth.GoogleSignInConfigException
+import com.example.auth.GoogleSignInHelper
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.DiamondEconomy
 import com.example.data.repository.CharacterSummary
@@ -50,6 +54,12 @@ data class UserProfileUiState(
     val adultModeExpiresAtMillis: Long = 0L,
     val isVipUnlocked: Boolean = false,
     val isOwnerBypass: Boolean = false,
+    val isOwnerAccount: Boolean = false,
+    val googleEmail: String? = null,
+    val googlePhotoUrl: String? = null,
+    val isGoogleSignedIn: Boolean = false,
+    val isSigningInGoogle: Boolean = false,
+    val googleConfigNoticeMessage: String? = null,
     val isCheckingIdPhoto: Boolean = false,
     val adultVerifyError: String? = null,
     val characters: List<CharacterSummary> = emptyList(),
@@ -57,11 +67,19 @@ data class UserProfileUiState(
     val isSavingProfile: Boolean = false
 ) {
     val isOwnerOrVip: Boolean
-        get() = isOwnerBypass || isVipUnlocked
+        get() = isOwnerAccount || isOwnerBypass || isVipUnlocked
 
     val hasPermanentAdultAccess: Boolean
-        get() = isOwnerBypass || isVipUnlocked || (adultModePurchased && adultModeExpiresAtMillis > System.currentTimeMillis())
+        get() = isOwnerAccount || isOwnerBypass || isVipUnlocked || (adultModePurchased && adultModeExpiresAtMillis > System.currentTimeMillis())
 }
+
+private data class ProfileControlsState(
+    val isCheckingIdPhoto: Boolean,
+    val adultVerifyError: String?,
+    val isSavingProfile: Boolean,
+    val isSigningInGoogle: Boolean,
+    val googleConfigNoticeMessage: String?
+)
 
 class UserProfileViewModel(
     private val repository: PersonaRepository
@@ -70,6 +88,8 @@ class UserProfileViewModel(
     private val isCheckingIdPhotoFlow = MutableStateFlow(false)
     private val adultVerifyErrorFlow = MutableStateFlow<String?>(null)
     private val isSavingProfileFlow = MutableStateFlow(false)
+    private val isSigningInGoogleFlow = MutableStateFlow(false)
+    private val googleConfigNoticeFlow = MutableStateFlow<String?>(null)
 
     private val _snackbarEvents = MutableSharedFlow<String>()
     val snackbarEvents = _snackbarEvents.asSharedFlow()
@@ -85,9 +105,17 @@ class UserProfileViewModel(
     private val profileControlsFlow = combine(
         isCheckingIdPhotoFlow,
         adultVerifyErrorFlow,
-        isSavingProfileFlow
-    ) { checkingId, verifyErr, saving ->
-        Triple(checkingId, verifyErr, saving)
+        isSavingProfileFlow,
+        isSigningInGoogleFlow,
+        googleConfigNoticeFlow
+    ) { checkingId, verifyErr, saving, signingInGoogle, googleConfigNotice ->
+        ProfileControlsState(
+            isCheckingIdPhoto = checkingId,
+            adultVerifyError = verifyErr,
+            isSavingProfile = saving,
+            isSigningInGoogle = signingInGoogle,
+            googleConfigNoticeMessage = googleConfigNotice
+        )
     }
 
     val uiState: StateFlow<UserProfileUiState> = combine(
@@ -160,11 +188,17 @@ class UserProfileViewModel(
             adultModeExpiresAtMillis = settings.adultModeExpiresAtMillis,
             isVipUnlocked = settings.isVipUnlocked,
             isOwnerBypass = settings.isOwnerBypass,
-            isCheckingIdPhoto = controls.first,
-            adultVerifyError = controls.second,
+            isOwnerAccount = settings.isOwnerAccount,
+            googleEmail = settings.googleEmail,
+            googlePhotoUrl = settings.googlePhotoUrl,
+            isGoogleSignedIn = settings.isGoogleSignedIn,
+            isSigningInGoogle = controls.isSigningInGoogle,
+            googleConfigNoticeMessage = controls.googleConfigNoticeMessage,
+            isCheckingIdPhoto = controls.isCheckingIdPhoto,
+            adultVerifyError = controls.adultVerifyError,
             characters = summaries,
             myCardsAndPaps = combinedMedia,
-            isSavingProfile = controls.third
+            isSavingProfile = controls.isSavingProfile
         )
     }.stateIn(
         scope = viewModelScope,
@@ -319,6 +353,62 @@ class UserProfileViewModel(
                 if (makePublic) "Status karakter diubah ke Publik." else "Status karakter diubah ke Pribadi."
             )
         }
+    }
+
+    fun signInWithGoogle(context: Context) {
+        if (isSigningInGoogleFlow.value) return
+        isSigningInGoogleFlow.value = true
+        googleConfigNoticeFlow.value = null
+        viewModelScope.launch {
+            val result = GoogleSignInHelper.signInWithGoogle(context)
+            result.fold(
+                onSuccess = { account ->
+                    val isOwner = repository.saveGoogleSignInSession(
+                        uid = account.uid,
+                        email = account.email,
+                        displayName = account.displayName,
+                        photoUrl = account.photoUrl
+                    )
+                    isSigningInGoogleFlow.value = false
+                    if (isOwner) {
+                        _snackbarEvents.emit(
+                            "Selamat datang Owner (${account.email})! Status VIP, 999.999 Diamond, Mode 18+, Memori & Energi Tanpa Batas aktif."
+                        )
+                    } else {
+                        _snackbarEvents.emit("Berhasil masuk dengan Google: ${account.email}")
+                    }
+                },
+                onFailure = { err ->
+                    isSigningInGoogleFlow.value = false
+                    when (err) {
+                        is GoogleSignInConfigException -> {
+                            googleConfigNoticeFlow.value = err.message
+                        }
+                        is GoogleSignInCancelledException -> {
+                            _snackbarEvents.emit("Login Google dibatalkan.")
+                        }
+                        else -> {
+                            _snackbarEvents.emit(err.message ?: "Gagal masuk dengan Google.")
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    fun signOutGoogle(context: Context) {
+        if (isSigningInGoogleFlow.value) return
+        isSigningInGoogleFlow.value = true
+        viewModelScope.launch {
+            GoogleSignInHelper.signOut(context)
+            repository.clearGoogleSignInSession()
+            isSigningInGoogleFlow.value = false
+            _snackbarEvents.emit("Berhasil keluar dari akun Google. Sesi beralih ke ID tamu unik.")
+        }
+    }
+
+    fun dismissGoogleConfigNotice() {
+        googleConfigNoticeFlow.value = null
     }
 
     fun notifyMessage(msg: String) {
