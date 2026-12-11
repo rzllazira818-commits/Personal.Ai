@@ -668,15 +668,23 @@ class PersonaRepository(
         return Result.success(outcome)
     }
 
-    suspend fun spendDiamondsForCharacterPhone(): Result<Unit> {
+    suspend fun isCharacterPhoneUnlocked(characterId: String): Boolean {
+        val settings = settingsDataStore.getSettingsOnce()
+        return settings.isOwnerAccount || settings.isVipUnlocked || settings.ownedServerItems.contains("phone_unlocked:$characterId")
+    }
+
+    suspend fun unlockCharacterPhoneOnce(characterId: String): Result<Unit> {
         val settings = settingsDataStore.getSettingsOnce()
         if (settings.apiKey.isBlank()) {
             return Result.failure(MissingAiAccessKeyException())
         }
+        if (settings.isOwnerAccount || settings.isVipUnlocked || settings.ownedServerItems.contains("phone_unlocked:$characterId")) {
+            return Result.success(Unit)
+        }
         return spendDiamondsAuthoritative(
             amount = DiamondEconomy.COST_OPEN_PHONE,
-            itemKey = "phone_unlock",
-            actionLabel = "Buka HP Pribadi Karakter"
+            itemKey = "phone_unlocked:$characterId",
+            actionLabel = "Buka HP Pribadi Karakter (Permanen)"
         ).map { Unit }
     }
 

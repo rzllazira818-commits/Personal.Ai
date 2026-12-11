@@ -433,8 +433,10 @@ class GeminiApiService {
         prompt: String
     ): Result<String> {
         val nativeImageModels = listOf(
-            "gemini-3.1-flash-image-preview",
-            "gemini-2.5-flash-image"
+            "gemini-3.1-flash-lite-image",
+            "gemini-nano-banana-3",
+            "gemini-omni-1.2-flash",
+            "gemini-3.5-flash-lite"
         )
 
         var lastError: Throwable? = null
@@ -482,37 +484,8 @@ class GeminiApiService {
             }
         }
 
-        val imagenModel = "imagen-3.0-generate-002"
-        val imagenUrl =
-            "https://generativelanguage.googleapis.com/v1beta/models/$imagenModel:predict"
-        try {
-            val imagenResponse = api.predictImage(
-                fullUrl = imagenUrl,
-                apiKey = trimmedKey,
-                request = ImagenPredictRequest(
-                    instances = listOf(ImagenInstance(prompt = prompt)),
-                    parameters = ImagenParameters(sampleCount = 1, aspectRatio = "3:4")
-                )
-            )
-            if (imagenResponse.isSuccessful) {
-                val base64 = imagenResponse.body()?.predictions
-                    ?.firstOrNull()
-                    ?.bytesBase64Encoded
-                if (!base64.isNullOrBlank()) {
-                    return Result.success(base64)
-                }
-            } else {
-                val rawErr = imagenResponse.errorBody()?.string()?.trim().orEmpty()
-                lastError = IllegalStateException(
-                    "HTTP ${imagenResponse.code()} ($imagenModel): ${rawErr.ifBlank { "Gagal generate gambar." }}"
-                )
-            }
-        } catch (e: Exception) {
-            lastError = IllegalStateException(mapNetworkException(e), e)
-        }
-
         return Result.failure(
-            lastError ?: IllegalStateException("Gagal membuat gambar karakter.")
+            IllegalStateException("Fitur media (Pap / Video) memerlukan billing/kuota aktif pada API key atau model sedang sibuk. Silakan gunakan obrolan teks yang tetap berjalan normal.")
         )
     }
 

@@ -439,13 +439,14 @@ class ChatViewModel(
             showAiKeyGuideFlow.value = true
             return
         }
-        if (uiState.value.isOwnerAccount) {
-            viewModelScope.launch {
+        viewModelScope.launch {
+            val isUnlocked = repository.isCharacterPhoneUnlocked(characterId)
+            if (isUnlocked) {
                 _events.emit(ChatEvent.NavigateToPhone(characterId))
+            } else {
+                showPhoneUnlockFlow.value = true
             }
-            return
         }
-        showPhoneUnlockFlow.value = true
     }
 
     fun dismissPhoneUnlockDialog() {
@@ -455,7 +456,7 @@ class ChatViewModel(
     fun confirmOpenCharacterPhone() {
         showPhoneUnlockFlow.value = false
         viewModelScope.launch {
-            repository.spendDiamondsForCharacterPhone().fold(
+            repository.unlockCharacterPhoneOnce(characterId).fold(
                 onSuccess = {
                     _events.emit(ChatEvent.NavigateToPhone(characterId))
                 },
