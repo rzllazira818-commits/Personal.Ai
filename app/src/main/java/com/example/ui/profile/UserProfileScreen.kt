@@ -706,6 +706,22 @@ private fun UserProfileHeaderCard(
                 overflow = TextOverflow.Ellipsis
             )
 
+            if (uiState.isOwnerBypass) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0x26FBBF24),
+                    border = BorderStroke(1.dp, Color(0x55FBBF24)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Akses Penuh • Memori & Energi Tanpa Batas",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color(0xFFFDE68A),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)

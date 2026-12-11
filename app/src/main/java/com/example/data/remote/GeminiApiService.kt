@@ -74,7 +74,9 @@ class GeminiApiService {
         voicePreset: VoicePreset = VoicePreset.MANJA_LEMBUT,
         voiceStyleDescription: String = "",
         adultModeEnabled: Boolean = false,
-        phoneContextSummary: String? = null
+        phoneContextSummary: String? = null,
+        memoryContext: String? = null,
+        continuationDirective: String? = null
     ): Result<String> {
         val trimmedKey = apiKey.trim()
         if (trimmedKey.isBlank()) {
@@ -135,7 +137,9 @@ class GeminiApiService {
             voicePreset = voicePreset,
             voiceStyleDescription = voiceStyleDescription,
             adultModeEnabled = adultModeEnabled,
-            phoneContextSummary = phoneContextSummary
+            phoneContextSummary = phoneContextSummary,
+            memoryContext = memoryContext,
+            continuationDirective = continuationDirective
         )
 
         val request = GeminiGenerateRequest(
@@ -610,7 +614,9 @@ class GeminiApiService {
         voicePreset: VoicePreset = VoicePreset.MANJA_LEMBUT,
         voiceStyleDescription: String = "",
         adultModeEnabled: Boolean = false,
-        phoneContextSummary: String? = null
+        phoneContextSummary: String? = null,
+        memoryContext: String? = null,
+        continuationDirective: String? = null
     ): String {
         val lengthDirective = when (replyStyle) {
             ReplyStyle.SHORT ->
@@ -646,8 +652,16 @@ class GeminiApiService {
             "KEMAMPUAN VISION / FOTO: Jika pengguna mengirim foto atau screenshot (misalnya bukti chat rahasia, log panggilan, atau isi HP), " +
                 "baca dengan cermat semua nama, jam, lokasi, dan teks pada gambar tersebut. Bereaksilah secara langsung (panik, mengelak, membela diri, terkejut, atau mengaku) sesuai kepribadianmu dan fakta di screenshot itu."
 
+        val memoryBlock = memoryContext?.trim()?.takeIf { it.isNotEmpty() }?.let { mem ->
+            "\n\nMEMORI KARAKTER & PENGGUNA (PERTAHANKAN KONSISTENSI DETAIL INI):\n$mem"
+        }.orEmpty()
+
         val phoneMemoryBlock = phoneContextSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { summary ->
             "\n\nKONDISI ISI HP PRIBADIMU SAAT INI (SINKRONISASI DUA ARA — INGAT DETAIL INI JIKA DITANYA/DITUDUH USER):\n$summary"
+        }.orEmpty()
+
+        val continuationBlock = continuationDirective?.trim()?.takeIf { it.isNotEmpty() }?.let { dir ->
+            "\n\nINSTRUKSI LANJUTAN:\n$dir"
         }.orEmpty()
 
         val formatRules = """
@@ -665,9 +679,9 @@ class GeminiApiService {
 
         val cleanPersona = characterPrompt.trim()
         return if (cleanPersona.isNotEmpty()) {
-            "$cleanPersona\n\n$formatRules$phoneMemoryBlock"
+            "$cleanPersona\n\n$formatRules$memoryBlock$phoneMemoryBlock$continuationBlock"
         } else {
-            "$formatRules$phoneMemoryBlock"
+            "$formatRules$memoryBlock$phoneMemoryBlock$continuationBlock"
         }
     }
 

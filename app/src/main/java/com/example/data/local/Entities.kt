@@ -138,6 +138,87 @@ data class GachaPoolCardEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
+enum class MemoryScope(val label: String) {
+    CHARACTER("Karakter"),
+    ME("Me")
+}
+
+enum class MemoryCategory(val label: String) {
+    PERISTIWA_PENTING("Peristiwa Penting"),
+    KESEPAKATAN_JANJI("Kesepakatan & Tugas / Janji"),
+    SEDANG_APA("Sedang Apa / Kondisi");
+
+    companion object {
+        fun fromStored(value: String?): MemoryCategory {
+            return entries.firstOrNull { it.name == value } ?: PERISTIWA_PENTING
+        }
+    }
+}
+
+@Entity(
+    tableName = "character_memory_profiles",
+    foreignKeys = [
+        ForeignKey(
+            entity = CharacterEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["characterId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["characterId"])]
+)
+data class CharacterMemoryProfileEntity(
+    @PrimaryKey val id: String, // "${characterId}_${scope}"
+    val characterId: String,
+    val scope: String, // "CHARACTER" or "ME"
+    val nickname: String = "",
+    val age: String = "",
+    val gender: String = "",
+    val corePersonality: String = "",
+    val likes: String = "",
+    val dislikes: String = "",
+    val identity: String = "",
+    val origin: String = "",
+    val currentLocation: String = "",
+    val communicationStyle: String = "",
+    val longTermGoals: String = "",
+    val currentConcerns: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "character_memory_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = CharacterEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["characterId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["characterId"])]
+)
+data class CharacterMemoryItemEntity(
+    @PrimaryKey val id: String,
+    val characterId: String,
+    val category: String = MemoryCategory.PERISTIWA_PENTING.name,
+    val content: String,
+    val isCore: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "gift_codes")
+data class GiftCodeEntity(
+    @PrimaryKey val code: String,
+    val amount: Int,
+    val createdByAccountId: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val expiresAt: Long,
+    val isRedeemed: Boolean = false,
+    val redeemedAt: Long? = null
+)
+
 enum class AffinityTier(
     val displayName: String,
     val levelRange: IntRange,

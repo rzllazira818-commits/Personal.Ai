@@ -8,15 +8,19 @@ import com.example.data.local.CharacterEntity
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.GachaCardEntity
 import com.example.data.preferences.AppSettings
+import com.example.data.preferences.DiamondEconomy
 import com.example.data.preferences.ReplyStyle
+import com.example.data.preferences.SessionEnergyCooldownException
 import com.example.data.repository.MissingAiAccessKeyException
 import com.example.data.repository.PersonaRepository
 import java.io.File
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -39,6 +43,12 @@ data class ChatUiState(
     val modelName: String = AppSettings.DEFAULT_MODEL,
     val replyStyle: ReplyStyle = ReplyStyle.SHORT,
     val autoVoiceEnabled: Boolean = false,
+    val proactiveFollowUpEnabled: Boolean = true,
+    val isOwnerAccount: Boolean = false,
+    val sessionEnergyRemaining: Int = DiamondEconomy.MAX_SESSION_ENERGY,
+    val energyCooldownUntilMillis: Long = 0L,
+    val showEnergyCooldownModal: Boolean = false,
+    val cooldownRemainingMillis: Long = 0L,
     val diamondBalance: Int = 0,
     val claimableDailyCount: Int = 0,
     val errorMessage: String? = null,
@@ -81,6 +91,11 @@ class ChatViewModel(
     private val pendingMediaRequestFlow = MutableStateFlow<MediaRequestType?>(null)
     private val mediaHintInputFlow = MutableStateFlow("")
 
+    private val isScreenActiveFlow = MutableStateFlow(false)
+    private val consecutiveAutoFollowUpsFlow = MutableStateFlow(0)
+    private val showEnergyCooldownModalFlow = MutableStateFlow(false)
+    private val cooldownRemainingMillisFlow = MutableStateFlow(0L)
+
     private val _events = MutableSharedFlow<ChatEvent>()
     val events = _events.asSharedFlow()
 
@@ -97,9 +112,12 @@ class ChatViewModel(
         showAiKeyGuideFlow,
         showPhoneUnlockFlow,
         pendingMediaRequestFlow,
-        mediaHintInputFlow
-    ) { aiGuide, phoneUnlock, mediaReq, mediaHint ->
-        DialogBundle(aiGuide, phoneUnlock, mediaReq, mediaHint)
+        mediaHintInputFlow,
+        combine(showEnergyCooldownModalFlow, cooldownRemainingMillisFlow) { showCd, remMs ->
+            showCd to remMs
+        }
+    ) { aiGuide, phoneUnlock, mediaReq, mediaHint, cooldownPair ->
+        DialogBundle(aiGuide, phoneUnlock, mediaReq, mediaHint, cooldownPair.first, cooldownPair.second)
     }
 
     private val chatDataFlow = combine(
@@ -138,6 +156,12 @@ class ChatViewModel(
             modelName = bundle.settings.modelName,
             replyStyle = bundle.settings.replyStyle,
             autoVoiceEnabled = bundle.settings.autoVoiceEnabled,
+            proactiveFollowUpEnabled = bundle.settings.proactiveFollowUpEnabled,
+            isOwnerAccount = bundle.settings.isOwnerAccount,
+            sessionEnergyRemaining = bundle.settings.sessionEnergyRemaining,
+            energyCooldownUntilMillis = bundle.settings.energyCooldownUntilMillis,
+            showEnergyCooldownModal = dialogs.showEnergyCooldownModal,
+            cooldownRemainingMillis = dialogs.cooldownRemainingMillis,
             diamondBalance = bundle.settings.diamondBalance,
             claimableDailyCount = bundle.settings.claimableDailyRewardsCount,
             errorMessage = modals[0] as String?,
@@ -153,6 +177,83 @@ class ChatViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = ChatUiState()
+    )
+
+    init {
+        viewModelScope.launch {
+            repository.syncOwnerByAccountIdIfMatched()
+            repository.ensureDefaultMemoryProfiles(characterId)
+        }
+
+        // Proactive auto follow-up after 30s of idle time (capped at max 2 consecutive messages)
+        viewModelScope.launch {
+            combine(
+                chatDataFlow,
+                inputStateFlow,
+                isScreenActiveFlow,
+                consecutiveAutoFollowUpsFlow
+            ) { bundle, inputBundle, active, consecutiveCount ->
+                ProactiveTriggerSnapshot(
+                    hasCharacter = bundle.character != null,
+                    hasMessages = bundle.messages.isNotEmpty(),
+                    proactiveEnabled = bundle.settings.proactiveFollowUpEnabled,
+                    cooldownBlocked = bundle.settings.isEnergyCooldownActive,
+                    isTyping = inputBundle.isTyping,
+                    hasDraftText = inputBundle.input.isNotBlank(),
+                    hasPendingImage = !inputBundle.pendingImage.isNullOrBlank(),
+                    isScreenActive = active,
+                    consecutiveCount = consecutiveCount
+                )
+            }.collectLatest { snap ->
+                val eligible = snap.hasCharacter &&
+                    snap.hasMessages &&
+                    snap.proactiveEnabled &&
+                    !snap.cooldownBlocked &&
+                    !snap.isTyping &&
+                    !snap.hasDraftText &&
+                    !snap.hasPendingImage &&
+                    snap.isScreenActive &&
+                    snap.consecutiveCount < MAX_CONSECUTIVE_PROACTIVE
+                if (!eligible) return@collectLatest
+
+                delay(PROACTIVE_IDLE_DELAY_MS)
+
+                val currentState = uiState.value
+                if (!isScreenActiveFlow.value ||
+                    isTypingFlow.value ||
+                    inputTextFlow.value.isNotBlank() ||
+                    !pendingImagePathFlow.value.isNullOrBlank() ||
+                    !currentState.proactiveFollowUpEnabled ||
+                    consecutiveAutoFollowUpsFlow.value >= MAX_CONSECUTIVE_PROACTIVE
+                ) {
+                    return@collectLatest
+                }
+
+                isTypingFlow.value = true
+                generatingMediaLabelFlow.value = null
+                val result = repository.continueCharacterReply(
+                    characterId = characterId,
+                    isAutoProactive = true
+                )
+                isTypingFlow.value = false
+                if (result.isSuccess) {
+                    consecutiveAutoFollowUpsFlow.value = consecutiveAutoFollowUpsFlow.value + 1
+                    emitAutoVoiceForLatestReply()
+                }
+            }
+        }
+    }
+
+    private data class ProactiveTriggerSnapshot(
+        val hasCharacter: Boolean,
+        val hasMessages: Boolean,
+        val proactiveEnabled: Boolean,
+        val cooldownBlocked: Boolean,
+        val isTyping: Boolean,
+        val hasDraftText: Boolean,
+        val hasPendingImage: Boolean,
+        val isScreenActive: Boolean,
+        val consecutiveCount: Int
     )
 
     private data class ChatDataBundle(
@@ -173,8 +274,14 @@ class ChatViewModel(
         val showAiKeyGuide: Boolean,
         val showPhoneUnlock: Boolean,
         val pendingMediaRequest: MediaRequestType?,
-        val mediaHint: String
+        val mediaHint: String,
+        val showEnergyCooldownModal: Boolean,
+        val cooldownRemainingMillis: Long
     )
+
+    fun setScreenActive(active: Boolean) {
+        isScreenActiveFlow.value = active
+    }
 
     fun onInputChange(text: String) {
         inputTextFlow.value = text
@@ -238,6 +345,57 @@ class ChatViewModel(
         }
     }
 
+    fun toggleProactiveFollowUp() {
+        val next = !uiState.value.proactiveFollowUpEnabled
+        viewModelScope.launch {
+            repository.saveProactiveFollowUpEnabled(next)
+            if (!next) {
+                consecutiveAutoFollowUpsFlow.value = 0
+            }
+            _events.emit(
+                ChatEvent.ShowSnackbar(
+                    if (next) "Pesan Lanjutan Otomatis diaktifkan" else "Pesan Lanjutan Otomatis dimatikan"
+                )
+            )
+        }
+    }
+
+    fun openEnergyCooldownModal() {
+        val until = uiState.value.energyCooldownUntilMillis
+        val rem = (until - System.currentTimeMillis()).coerceAtLeast(0L)
+        cooldownRemainingMillisFlow.value = rem
+        showEnergyCooldownModalFlow.value = true
+    }
+
+    fun dismissEnergyCooldownModal() {
+        showEnergyCooldownModalFlow.value = false
+    }
+
+    fun skipEnergyCooldown(onNeedDiamondShop: () -> Unit) {
+        viewModelScope.launch {
+            repository.skipEnergyCooldownWithDiamonds().fold(
+                onSuccess = {
+                    showEnergyCooldownModalFlow.value = false
+                    _events.emit(
+                        ChatEvent.ShowSnackbar(
+                            "Jeda energi dilewati! Energi sesi penuh (${DiamondEconomy.MAX_SESSION_ENERGY}/${DiamondEconomy.MAX_SESSION_ENERGY})."
+                        )
+                    )
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Diamond tidak mencukupi."
+                    if (msg.contains("Diamond", ignoreCase = true)) {
+                        showEnergyCooldownModalFlow.value = false
+                        _events.emit(ChatEvent.ShowSnackbar(msg))
+                        onNeedDiamondShop()
+                    } else {
+                        _events.emit(ChatEvent.ShowSnackbar(msg))
+                    }
+                }
+            )
+        }
+    }
+
     fun setReplyStyle(style: ReplyStyle) {
         viewModelScope.launch {
             repository.saveReplyStyle(style)
@@ -277,6 +435,12 @@ class ChatViewModel(
     fun requestOpenCharacterPhone() {
         if (!uiState.value.isApiKeyConfigured) {
             showAiKeyGuideFlow.value = true
+            return
+        }
+        if (uiState.value.isOwnerAccount) {
+            viewModelScope.launch {
+                _events.emit(ChatEvent.NavigateToPhone(characterId))
+            }
             return
         }
         showPhoneUnlockFlow.value = true
@@ -375,6 +539,7 @@ class ChatViewModel(
             return
         }
 
+        consecutiveAutoFollowUpsFlow.value = 0
         inputTextFlow.value = ""
         pendingImagePathFlow.value = null
         errorMessageFlow.value = null
@@ -393,27 +558,91 @@ class ChatViewModel(
                             )
                         )
                     }
-                    if (uiState.value.autoVoiceEnabled) {
-                        val latestModelMsg = repository.observeMessages(characterId).first()
-                            .lastOrNull { it.role == "model" }
-                        val char = uiState.value.character
-                        if (latestModelMsg != null) {
-                            _events.emit(
-                                ChatEvent.SpeakAutoReply(
-                                    messageId = latestModelMsg.id,
-                                    content = latestModelMsg.content,
-                                    pitch = char?.voicePitch ?: 1.0f,
-                                    speed = char?.voiceSpeed ?: 1.0f
-                                )
-                            )
-                        }
-                    }
+                    emitAutoVoiceForLatestReply()
                 },
                 onFailure = { err ->
-                    if (err is MissingAiAccessKeyException) {
-                        showAiKeyGuideFlow.value = true
-                    } else {
-                        errorMessageFlow.value = err.message ?: "Gagal mendapatkan balasan dari Gemini."
+                    when (err) {
+                        is MissingAiAccessKeyException -> showAiKeyGuideFlow.value = true
+                        is SessionEnergyCooldownException -> {
+                            cooldownRemainingMillisFlow.value = err.remainingMillis
+                            showEnergyCooldownModalFlow.value = true
+                        }
+                        else -> {
+                            errorMessageFlow.value = err.message ?: "Gagal mendapatkan balasan dari Gemini."
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    fun continueLastNarrative() {
+        if (isTypingFlow.value) return
+        consecutiveAutoFollowUpsFlow.value = 0
+        errorMessageFlow.value = null
+        isTypingFlow.value = true
+        generatingMediaLabelFlow.value = null
+
+        viewModelScope.launch {
+            val result = repository.continueCharacterReply(
+                characterId = characterId,
+                isAutoProactive = false
+            )
+            isTypingFlow.value = false
+            result.fold(
+                onSuccess = { outcome ->
+                    if (outcome.leveledUpTo != null) {
+                        _events.emit(
+                            ChatEvent.ShowSnackbar(
+                                "Tingkat Kedekatan naik ke Level ${outcome.leveledUpTo}! +${outcome.ticketsEarned} Tiket Gacha"
+                            )
+                        )
+                    }
+                    emitAutoVoiceForLatestReply()
+                },
+                onFailure = { err ->
+                    when (err) {
+                        is SessionEnergyCooldownException -> {
+                            cooldownRemainingMillisFlow.value = err.remainingMillis
+                            showEnergyCooldownModalFlow.value = true
+                        }
+                        else -> {
+                            errorMessageFlow.value = err.message ?: "Gagal melanjutkan narasi karakter."
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    fun regenerateLastCharacterReply() {
+        if (isTypingFlow.value) return
+        if (!uiState.value.isApiKeyConfigured) {
+            showAiKeyGuideFlow.value = true
+            return
+        }
+        consecutiveAutoFollowUpsFlow.value = 0
+        errorMessageFlow.value = null
+        isTypingFlow.value = true
+        generatingMediaLabelFlow.value = null
+
+        viewModelScope.launch {
+            val result = repository.regenerateLastCharacterReply(characterId)
+            isTypingFlow.value = false
+            result.fold(
+                onSuccess = {
+                    emitAutoVoiceForLatestReply()
+                },
+                onFailure = { err ->
+                    when (err) {
+                        is MissingAiAccessKeyException -> showAiKeyGuideFlow.value = true
+                        is SessionEnergyCooldownException -> {
+                            cooldownRemainingMillisFlow.value = err.remainingMillis
+                            showEnergyCooldownModalFlow.value = true
+                        }
+                        else -> {
+                            errorMessageFlow.value = err.message ?: "Gagal meregenerasi balasan."
+                        }
                     }
                 }
             )
@@ -426,6 +655,7 @@ class ChatViewModel(
             showAiKeyGuideFlow.value = true
             return
         }
+        consecutiveAutoFollowUpsFlow.value = 0
         errorMessageFlow.value = null
         isTypingFlow.value = true
         generatingMediaLabelFlow.value = null
@@ -435,27 +665,18 @@ class ChatViewModel(
             isTypingFlow.value = false
             result.fold(
                 onSuccess = {
-                    if (uiState.value.autoVoiceEnabled) {
-                        val latestModelMsg = repository.observeMessages(characterId).first()
-                            .lastOrNull { it.role == "model" }
-                        val char = uiState.value.character
-                        if (latestModelMsg != null) {
-                            _events.emit(
-                                ChatEvent.SpeakAutoReply(
-                                    messageId = latestModelMsg.id,
-                                    content = latestModelMsg.content,
-                                    pitch = char?.voicePitch ?: 1.0f,
-                                    speed = char?.voiceSpeed ?: 1.0f
-                                )
-                            )
-                        }
-                    }
+                    emitAutoVoiceForLatestReply()
                 },
                 onFailure = { err ->
-                    if (err is MissingAiAccessKeyException) {
-                        showAiKeyGuideFlow.value = true
-                    } else {
-                        errorMessageFlow.value = err.message ?: "Gagal mengirim ulang permintaan."
+                    when (err) {
+                        is MissingAiAccessKeyException -> showAiKeyGuideFlow.value = true
+                        is SessionEnergyCooldownException -> {
+                            cooldownRemainingMillisFlow.value = err.remainingMillis
+                            showEnergyCooldownModalFlow.value = true
+                        }
+                        else -> {
+                            errorMessageFlow.value = err.message ?: "Gagal mengirim ulang permintaan."
+                        }
                     }
                 }
             )
@@ -490,24 +711,18 @@ class ChatViewModel(
                 isTypingFlow.value = false
                 result.fold(
                     onSuccess = {
-                        if (uiState.value.autoVoiceEnabled) {
-                            val latestModelMsg = repository.observeMessages(characterId).first()
-                                .lastOrNull { it.role == "model" }
-                            val char = uiState.value.character
-                            if (latestModelMsg != null) {
-                                _events.emit(
-                                    ChatEvent.SpeakAutoReply(
-                                        messageId = latestModelMsg.id,
-                                        content = latestModelMsg.content,
-                                        pitch = char?.voicePitch ?: 1.0f,
-                                        speed = char?.voiceSpeed ?: 1.0f
-                                    )
-                                )
-                            }
-                        }
+                        emitAutoVoiceForLatestReply()
                     },
                     onFailure = { err ->
-                        errorMessageFlow.value = err.message ?: "Gagal meminta balasan baru."
+                        when (err) {
+                            is SessionEnergyCooldownException -> {
+                                cooldownRemainingMillisFlow.value = err.remainingMillis
+                                showEnergyCooldownModalFlow.value = true
+                            }
+                            else -> {
+                                errorMessageFlow.value = err.message ?: "Gagal meminta balasan baru."
+                            }
+                        }
                     }
                 )
             }
@@ -535,6 +750,7 @@ class ChatViewModel(
 
     fun resetConversation() {
         if (isTypingFlow.value) return
+        consecutiveAutoFollowUpsFlow.value = 0
         viewModelScope.launch {
             errorMessageFlow.value = null
             repository.resetConversation(characterId)
@@ -546,7 +762,7 @@ class ChatViewModel(
         viewModelScope.launch {
             repository.exportCharacterToUri(characterId, uri).fold(
                 onSuccess = {
-                    _events.emit(ChatEvent.ShowSnackbar("Profil karakter diekspor ke file .velvet."))
+                    _events.emit(ChatEvent.ShowSnackbar("Profil & riwayat karakter diekspor ke file .velvet."))
                 },
                 onFailure = { err ->
                     _events.emit(ChatEvent.ShowSnackbar(err.message ?: "Gagal mengekspor file karakter."))
@@ -568,6 +784,23 @@ class ChatViewModel(
         }
     }
 
+    private suspend fun emitAutoVoiceForLatestReply() {
+        if (!uiState.value.autoVoiceEnabled) return
+        val latestModelMsg = repository.observeMessages(characterId).first()
+            .lastOrNull { it.role == "model" }
+        val char = uiState.value.character
+        if (latestModelMsg != null) {
+            _events.emit(
+                ChatEvent.SpeakAutoReply(
+                    messageId = latestModelMsg.id,
+                    content = latestModelMsg.content,
+                    pitch = char?.voicePitch ?: 1.0f,
+                    speed = char?.voiceSpeed ?: 1.0f
+                )
+            )
+        }
+    }
+
     class Factory(
         private val repository: PersonaRepository,
         private val characterId: String
@@ -576,5 +809,10 @@ class ChatViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return ChatViewModel(repository, characterId) as T
         }
+    }
+
+    companion object {
+        private const val PROACTIVE_IDLE_DELAY_MS = 30_000L
+        private const val MAX_CONSECUTIVE_PROACTIVE = 2
     }
 }

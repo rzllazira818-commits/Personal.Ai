@@ -55,6 +55,8 @@ import com.example.ui.gacha.GachaScreen
 import com.example.ui.gacha.GachaViewModel
 import com.example.ui.home.HomeScreen
 import com.example.ui.home.HomeViewModel
+import com.example.ui.memory.CharacterMemoryScreen
+import com.example.ui.memory.CharacterMemoryViewModel
 import com.example.ui.phone.CharacterPhoneScreen
 import com.example.ui.phone.CharacterPhoneViewModel
 import com.example.ui.profile.CharacterProfileScreen
@@ -78,6 +80,7 @@ object AppRoutes {
     const val AFFINITY = "affinity/{characterId}"
     const val GACHA = "gacha/{characterId}"
     const val PHONE = "phone/{characterId}"
+    const val MEMORY = "memory/{characterId}"
 
     fun chat(characterId: String): String = "chat/$characterId"
     fun editor(characterId: String? = null): String =
@@ -86,6 +89,7 @@ object AppRoutes {
     fun affinity(characterId: String): String = "affinity/$characterId"
     fun gacha(characterId: String): String = "gacha/$characterId"
     fun phone(characterId: String): String = "phone/$characterId"
+    fun memory(characterId: String): String = "memory/$characterId"
 }
 
 class MainActivity : ComponentActivity() {
@@ -433,6 +437,9 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             onOpenPhone = { id ->
                                 navController.navigate(AppRoutes.phone(id))
                             },
+                            onOpenMemory = { id ->
+                                navController.navigate(AppRoutes.memory(id))
+                            },
                             onEditCharacter = { id ->
                                 navController.navigate(AppRoutes.editor(id))
                             },
@@ -471,6 +478,9 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             },
                             onOpenGacha = { id ->
                                 navController.navigate(AppRoutes.gacha(id))
+                            },
+                            onOpenMemory = { id ->
+                                navController.navigate(AppRoutes.memory(id))
                             },
                             onOpenDiamondShop = {
                                 navController.navigate(AppRoutes.DIAMOND_SHOP)
@@ -535,6 +545,27 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                         CharacterPhoneScreen(
                             viewModel = phoneVm,
                             onNavigateBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.MEMORY,
+                        arguments = listOf(
+                            navArgument("characterId") {
+                                type = NavType.StringType
+                            }
+                        )
+                    ) { entry ->
+                        val characterId = entry.arguments?.getString("characterId") ?: return@composable
+                        val memoryVm: CharacterMemoryViewModel = viewModel(
+                            factory = CharacterMemoryViewModel.Factory(repository, characterId)
+                        )
+                        CharacterMemoryScreen(
+                            viewModel = memoryVm,
+                            onNavigateBack = { navController.popBackStack() },
+                            onOpenDiamondShop = {
+                                navController.navigate(AppRoutes.DIAMOND_SHOP)
+                            }
                         )
                     }
                 }

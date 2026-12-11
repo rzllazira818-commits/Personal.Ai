@@ -9,13 +9,21 @@ import com.example.data.json.VideoClipGenerator
 import com.example.data.local.AffinityTier
 import com.example.data.local.CharacterDao
 import com.example.data.local.CharacterEntity
+import com.example.data.local.CharacterMemoryDao
+import com.example.data.local.CharacterMemoryItemEntity
+import com.example.data.local.CharacterMemoryProfileEntity
 import com.example.data.local.ChatMessageDao
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.GachaCardDao
 import com.example.data.local.GachaCardEntity
 import com.example.data.local.GachaPoolCardDao
 import com.example.data.local.GachaPoolCardEntity
+import com.example.data.local.GiftCodeDao
+import com.example.data.local.GiftCodeEntity
+import com.example.data.local.MemoryCategory
+import com.example.data.local.MemoryScope
 import com.example.data.local.VoicePreset
+import com.example.data.memory.MemoryExtractor
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.DiamondEconomy
 import com.example.data.preferences.ReplyStyle
@@ -24,6 +32,7 @@ import com.example.data.remote.ChatTurnInput
 import com.example.data.remote.GeminiApiService
 import com.example.ui.phone.CharacterPhoneGenerator
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +62,8 @@ class PersonaRepository(
     private val chatMessageDao: ChatMessageDao,
     private val gachaCardDao: GachaCardDao,
     private val gachaPoolCardDao: GachaPoolCardDao,
+    private val characterMemoryDao: CharacterMemoryDao,
+    private val giftCodeDao: GiftCodeDao,
     private val settingsDataStore: SettingsDataStore,
     private val geminiApiService: GeminiApiService,
     private val avatarStorageHelper: AvatarStorageHelper
@@ -102,6 +113,15 @@ class PersonaRepository(
 
     fun observeGachaPool(characterId: String): Flow<List<GachaPoolCardEntity>> =
         gachaPoolCardDao.getPoolForCharacter(characterId)
+
+    fun observeMemoryProfiles(characterId: String): Flow<List<CharacterMemoryProfileEntity>> =
+        characterMemoryDao.getProfilesForCharacter(characterId)
+
+    fun observeMemoryItems(characterId: String): Flow<List<CharacterMemoryItemEntity>> =
+        characterMemoryDao.getMemoryItemsForCharacter(characterId)
+
+    fun observeGiftCodes(): Flow<List<GiftCodeEntity>> =
+        giftCodeDao.getAllGiftCodes()
 
     suspend fun getGachaPoolOnce(characterId: String): List<GachaPoolCardEntity> =
         gachaPoolCardDao.getPoolForCharacterOnce(characterId)
@@ -280,6 +300,12 @@ class PersonaRepository(
         if (settings.apiKey.isBlank()) {
             return Result.failure(MissingAiAccessKeyException())
         }
+
+        val energyCheck = settingsDataStore.consumeSessionEnergyOrFail()
+        if (energyCheck.isFailure) {
+            return Result.failure(energyCheck.exceptionOrNull()!!)
+        }
+
         val now = System.currentTimeMillis()
 
         chatMessageDao.insertMessage(
@@ -298,6 +324,7 @@ class PersonaRepository(
 
         val rawHistory = chatMessageDao.getMessagesForCharacterOnce(characterId)
         val turnInputs = buildChatTurnInputs(rawHistory)
+        val memoryBlock = buildMemoryBlockForCharacter(character.id, character.name)
 
         val replyResult = geminiApiService.sendConversation(
             apiKey = settings.apiKey,
@@ -309,7 +336,8 @@ class PersonaRepository(
             voicePreset = VoicePreset.fromStored(character.voicePreset),
             voiceStyleDescription = character.voiceStyleDescription,
             adultModeEnabled = settings.adultModeEnabled,
-            phoneContextSummary = character.phoneSummary
+            phoneContextSummary = character.phoneSummary,
+            memoryContext = memoryBlock
         )
 
         return replyResult.fold(
@@ -325,12 +353,106 @@ class PersonaRepository(
                     )
                 )
                 characterDao.touchCharacter(characterId, replyTime)
+                extractAndSaveMemoryTurn(
+                    character = character,
+                    userName = settings.userName,
+                    userText = cleanText,
+                    modelText = replyText
+                )
                 Result.success(outcome)
             },
             onFailure = { err ->
                 Result.failure(err)
             }
         )
+    }
+
+    suspend fun continueCharacterReply(
+        characterId: String,
+        isAutoProactive: Boolean
+    ): Result<SendReplyOutcome> {
+        val character = characterDao.getCharacterByIdOnce(characterId)
+            ?: return Result.failure(IllegalStateException("Karakter tidak ditemukan."))
+        val settings = settingsDataStore.getSettingsOnce()
+
+        if (!isAutoProactive) {
+            val energyCheck = settingsDataStore.consumeSessionEnergyOrFail()
+            if (energyCheck.isFailure) {
+                return Result.failure(energyCheck.exceptionOrNull()!!)
+            }
+        }
+
+        val rawHistory = chatMessageDao.getMessagesForCharacterOnce(characterId)
+        val continuationPrompt = if (isAutoProactive) {
+            "Pengguna sedang diam atau belum membalas beberapa saat. Kirimkan 1 pesan lanjutan yang hangat, natural, dan menyambung dengan percakapan terakhir agar suasana tetap hidup (jangan mengulang kalimat yang sama). Ikuti format *aksi* dan panjang sesuai gaya balasan aktif."
+        } else {
+            "Lanjutkan narasi, aksi, atau obrolanmu dari pesan terakhir secara natural tanpa mengulang kalimat sebelumnya. Ikuti format *aksi* dan panjang sesuai gaya balasan aktif."
+        }
+
+        val aiReply = if (settings.apiKey.isNotBlank()) {
+            val baseTurns = buildChatTurnInputs(rawHistory)
+            val augmentedTurns = baseTurns + ChatTurnInput(
+                role = "user",
+                text = if (isAutoProactive) {
+                    "(Pengguna masih terdiam memandangmu sejenak. Lanjutkan inisiatif obrolanmu secara alami.)"
+                } else {
+                    "(Lanjutkan narasi atau kalimatmu berikutnya secara alami.)"
+                }
+            )
+            val memoryBlock = buildMemoryBlockForCharacter(character.id, character.name)
+            geminiApiService.sendConversation(
+                apiKey = settings.apiKey,
+                model = settings.modelName,
+                systemPrompt = character.systemPrompt,
+                messages = augmentedTurns,
+                temperature = settings.temperature,
+                replyStyle = settings.replyStyle,
+                voicePreset = VoicePreset.fromStored(character.voicePreset),
+                voiceStyleDescription = character.voiceStyleDescription,
+                adultModeEnabled = settings.adultModeEnabled,
+                phoneContextSummary = character.phoneSummary,
+                memoryContext = memoryBlock,
+                continuationDirective = continuationPrompt
+            ).getOrNull()
+        } else {
+            null
+        }
+
+        val finalContent = aiReply?.takeIf { it.isNotBlank() }
+            ?: buildContextualContinuationFallback(
+                character = character,
+                replyStyle = settings.replyStyle,
+                recentMessages = rawHistory,
+                isAutoProactive = isAutoProactive
+            )
+
+        val now = System.currentTimeMillis()
+        chatMessageDao.insertMessage(
+            ChatMessageEntity(
+                characterId = characterId,
+                role = "model",
+                content = finalContent,
+                timestamp = now,
+                isGreeting = false
+            )
+        )
+        characterDao.touchCharacter(characterId, now)
+        val outcome = if (!isAutoProactive) awardAffinityExp(character, now) else SendReplyOutcome()
+        return Result.success(outcome)
+    }
+
+    suspend fun regenerateLastCharacterReply(characterId: String): Result<Unit> {
+        val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
+        val last = messages.lastOrNull() ?: return Result.success(Unit)
+        if (last.role == "model" && !last.isGreeting) {
+            chatMessageDao.deleteMessageById(last.id)
+        }
+        val remaining = chatMessageDao.getMessagesForCharacterOnce(characterId)
+        return if (remaining.any { it.role == "user" }) {
+            retryLastUserTurn(characterId)
+        } else {
+            continueCharacterReply(characterId, isAutoProactive = false).map { Unit }
+        }
     }
 
     suspend fun requestCharacterPap(
@@ -585,6 +707,7 @@ class PersonaRepository(
         val rawHistory = chatMessageDao.getMessagesForCharacterOnce(characterId)
         if (rawHistory.isEmpty()) return Result.success(Unit)
         val turnInputs = buildChatTurnInputs(rawHistory)
+        val memoryBlock = buildMemoryBlockForCharacter(character.id, character.name)
 
         val replyResult = geminiApiService.sendConversation(
             apiKey = settings.apiKey,
@@ -596,7 +719,8 @@ class PersonaRepository(
             voicePreset = VoicePreset.fromStored(character.voicePreset),
             voiceStyleDescription = character.voiceStyleDescription,
             adultModeEnabled = settings.adultModeEnabled,
-            phoneContextSummary = character.phoneSummary
+            phoneContextSummary = character.phoneSummary,
+            memoryContext = memoryBlock
         )
 
         return replyResult.fold(
@@ -859,7 +983,15 @@ class PersonaRepository(
     suspend fun saveAutoVoiceEnabled(enabled: Boolean) =
         settingsDataStore.saveAutoVoiceEnabled(enabled)
 
+    suspend fun saveProactiveFollowUpEnabled(enabled: Boolean) =
+        settingsDataStore.saveProactiveFollowUpEnabled(enabled)
+
     suspend fun ensureUserAccountId() = settingsDataStore.ensureUserAccountId()
+
+    suspend fun syncOwnerByAccountIdIfMatched() = settingsDataStore.syncOwnerByAccountIdIfMatched()
+
+    suspend fun skipEnergyCooldownWithDiamonds(): Result<Int> =
+        settingsDataStore.skipEnergyCooldownWithDiamonds()
 
     suspend fun saveUserProfile(name: String, bio: String, avatarPath: String?) {
         val oldPath = settingsDataStore.getSettingsOnce().userAvatarPath
@@ -893,8 +1025,257 @@ class PersonaRepository(
     suspend fun claimDailyExportMission(): Result<Int> =
         settingsDataStore.claimDailyExportMission()
 
-    suspend fun redeemDiamondCode(code: String): Result<Int> =
-        settingsDataStore.redeemDiamondCode(code)
+    suspend fun createGiftCode(amount: Int): Result<GiftCodeEntity> {
+        if (amount !in DiamondEconomy.GIFT_NOMINAL_OPTIONS) {
+            return Result.failure(IllegalArgumentException("Nominal gift harus 25, 50, atau 100 Diamond."))
+        }
+        val settings = settingsDataStore.getSettingsOnce()
+        val spendRes = settingsDataStore.spendDiamonds(
+            amount = amount,
+            actionLabel = "Buat Kode Gift $amount Diamond"
+        )
+        if (spendRes.isFailure) {
+            return Result.failure(spendRes.exceptionOrNull()!!)
+        }
+
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        var code: String
+        do {
+            val suffix = (1..5).map { alphabet[Random.nextInt(alphabet.length)] }.joinToString("")
+            code = "GIFT-$suffix"
+        } while (giftCodeDao.getGiftCodeByCode(code) != null)
+
+        val now = System.currentTimeMillis()
+        val expiresAt = now + DiamondEconomy.GIFT_EXPIRY_MILLIS
+        val entity = GiftCodeEntity(
+            code = code,
+            amount = amount,
+            createdByAccountId = settings.userAccountId,
+            createdAt = now,
+            expiresAt = expiresAt,
+            isRedeemed = false,
+            redeemedAt = null
+        )
+        giftCodeDao.insertGiftCode(entity)
+        return Result.success(entity)
+    }
+
+    suspend fun redeemDiamondCode(rawCode: String): Result<DiamondEconomy.RedeemOutcome> {
+        val normalized = rawCode.trim().uppercase(Locale.US)
+        if (normalized.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Masukkan kode redeem terlebih dahulu."))
+        }
+
+        if (normalized.startsWith("GIFT-")) {
+            val gift = giftCodeDao.getGiftCodeByCode(normalized)
+                ?: return Result.failure(
+                    IllegalArgumentException("Kode gift \"$normalized\" tidak ditemukan atau tidak valid.")
+                )
+            if (gift.isRedeemed) {
+                return Result.failure(
+                    IllegalStateException("Kode gift \"$normalized\" sudah pernah diklaim sebelumnya.")
+                )
+            }
+            val now = System.currentTimeMillis()
+            if (now > gift.expiresAt) {
+                return Result.failure(
+                    IllegalStateException("Kode gift \"$normalized\" sudah kedaluwarsa dan tidak dapat digunakan lagi.")
+                )
+            }
+            giftCodeDao.markGiftCodeRedeemed(gift.code, now)
+            val newBalance = settingsDataStore.addDiamonds(gift.amount)
+            return Result.success(
+                DiamondEconomy.RedeemOutcome.DiamondsAdded(
+                    code = gift.code,
+                    reward = gift.amount,
+                    newBalance = newBalance
+                )
+            )
+        }
+
+        return settingsDataStore.redeemDiamondCode(normalized)
+    }
+
+    suspend fun ensureDefaultMemoryProfiles(characterId: String) {
+        val character = characterDao.getCharacterByIdOnce(characterId) ?: return
+        val settings = settingsDataStore.getSettingsOnce()
+        val existing = characterMemoryDao.getProfilesForCharacterOnce(characterId)
+        if (existing.none { it.scope == MemoryScope.CHARACTER.name }) {
+            characterMemoryDao.upsertProfile(
+                MemoryExtractor.defaultEmptyProfile(characterId, MemoryScope.CHARACTER, character, settings.userName)
+            )
+        }
+        if (existing.none { it.scope == MemoryScope.ME.name }) {
+            characterMemoryDao.upsertProfile(
+                MemoryExtractor.defaultEmptyProfile(characterId, MemoryScope.ME, null, settings.userName)
+            )
+        }
+    }
+
+    suspend fun saveMemoryProfile(profile: CharacterMemoryProfileEntity) {
+        characterMemoryDao.upsertProfile(profile.copy(updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun addMemoryItem(
+        characterId: String,
+        category: MemoryCategory,
+        content: String,
+        pinAsCore: Boolean
+    ): Result<Unit> {
+        val clean = content.trim()
+        if (clean.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Isi catatan memori tidak boleh kosong."))
+        }
+        val settings = settingsDataStore.getSettingsOnce()
+        if (pinAsCore && !settings.isOwnerAccount) {
+            val spendRes = settingsDataStore.spendDiamonds(
+                amount = DiamondEconomy.COST_CORE_MEMORY,
+                actionLabel = "Jadikan Ingatan Inti"
+            )
+            if (spendRes.isFailure) {
+                return Result.failure(spendRes.exceptionOrNull()!!)
+            }
+        }
+        val now = System.currentTimeMillis()
+        characterMemoryDao.upsertMemoryItem(
+            CharacterMemoryItemEntity(
+                id = UUID.randomUUID().toString(),
+                characterId = characterId,
+                category = category.name,
+                content = clean,
+                isCore = pinAsCore,
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+        return Result.success(Unit)
+    }
+
+    suspend fun toggleCoreMemoryPin(itemId: String, makeCore: Boolean): Result<Unit> {
+        val item = characterMemoryDao.getMemoryItemByIdOnce(itemId)
+            ?: return Result.failure(IllegalStateException("Catatan memori tidak ditemukan."))
+        if (item.isCore == makeCore) return Result.success(Unit)
+
+        if (makeCore) {
+            val settings = settingsDataStore.getSettingsOnce()
+            if (!settings.isOwnerAccount) {
+                val spendRes = settingsDataStore.spendDiamonds(
+                    amount = DiamondEconomy.COST_CORE_MEMORY,
+                    actionLabel = "Jadikan Ingatan Inti"
+                )
+                if (spendRes.isFailure) {
+                    return Result.failure(spendRes.exceptionOrNull()!!)
+                }
+            }
+        }
+        characterMemoryDao.updateCorePin(itemId, makeCore, System.currentTimeMillis())
+        return Result.success(Unit)
+    }
+
+    suspend fun deleteMemoryItem(itemId: String) {
+        characterMemoryDao.deleteMemoryItemById(itemId)
+    }
+
+    suspend fun syncMemoryFromChatHistory(characterId: String) {
+        val character = characterDao.getCharacterByIdOnce(characterId) ?: return
+        val settings = settingsDataStore.getSettingsOnce()
+        val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
+        val profiles = characterMemoryDao.getProfilesForCharacterOnce(characterId)
+        val items = characterMemoryDao.getMemoryItemsForCharacterOnce(characterId)
+        val result = MemoryExtractor.extractBatchFromMessages(
+            character = character,
+            userName = settings.userName,
+            messages = messages,
+            existingCharProfile = profiles.firstOrNull { it.scope == MemoryScope.CHARACTER.name },
+            existingMeProfile = profiles.firstOrNull { it.scope == MemoryScope.ME.name },
+            existingItems = items
+        )
+        result.updatedCharacterProfile?.let { characterMemoryDao.upsertProfile(it) }
+        result.updatedMeProfile?.let { characterMemoryDao.upsertProfile(it) }
+        result.newArchiveItems.forEach { characterMemoryDao.upsertMemoryItem(it) }
+    }
+
+    private suspend fun extractAndSaveMemoryTurn(
+        character: CharacterEntity,
+        userName: String,
+        userText: String,
+        modelText: String?
+    ) {
+        val profiles = characterMemoryDao.getProfilesForCharacterOnce(character.id)
+        val items = characterMemoryDao.getMemoryItemsForCharacterOnce(character.id)
+        val result = MemoryExtractor.extractFromRecentTurn(
+            character = character,
+            userName = userName,
+            userText = userText,
+            modelText = modelText,
+            existingCharProfile = profiles.firstOrNull { it.scope == MemoryScope.CHARACTER.name },
+            existingMeProfile = profiles.firstOrNull { it.scope == MemoryScope.ME.name },
+            existingItems = items
+        )
+        result.updatedCharacterProfile?.let { characterMemoryDao.upsertProfile(it) }
+        result.updatedMeProfile?.let { characterMemoryDao.upsertProfile(it) }
+        result.newArchiveItems.forEach { characterMemoryDao.upsertMemoryItem(it) }
+    }
+
+    private suspend fun buildMemoryBlockForCharacter(
+        characterId: String,
+        characterName: String
+    ): String? {
+        val profiles = characterMemoryDao.getProfilesForCharacterOnce(characterId)
+        val items = characterMemoryDao.getMemoryItemsForCharacterOnce(characterId)
+        return MemoryExtractor.buildMemoryPromptBlock(characterName, profiles, items)
+    }
+
+    private fun buildContextualContinuationFallback(
+        character: CharacterEntity,
+        replyStyle: ReplyStyle,
+        recentMessages: List<ChatMessageEntity>,
+        isAutoProactive: Boolean
+    ): String {
+        val preset = VoicePreset.fromStored(character.voicePreset)
+        val lastUserMsg = recentMessages.lastOrNull { it.role == "user" }?.content?.trim().orEmpty()
+        val lastModelMsg = recentMessages.lastOrNull { it.role == "model" }?.content?.trim().orEmpty()
+        val topicHint = lastUserMsg.ifBlank { lastModelMsg }
+            .replace(Regex("""\*[^*]+\*"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .take(45)
+
+        val actionPrefix = when (preset) {
+            VoicePreset.MANJA_LEMBUT -> "*Melirikmu pelan sambil tersenyum manis*"
+            VoicePreset.DEWASA_KEIBUAN -> "*Menatapmu hangat dengan tatapan menenangkan*"
+            VoicePreset.CERIA -> "*Mencondongkan badan sedikit dengan mata berbinar*"
+            VoicePreset.DINGIN -> "*Menatap sejenak tanpa suara sebelum akhirnya berbicara pelan*"
+            VoicePreset.SERAK_SENSUAL -> "*Mendekat perlahan dengan senyum tipis yang tenang*"
+        }
+
+        val dialogue = if (isAutoProactive) {
+            when {
+                topicHint.isNotBlank() && replyStyle == ReplyStyle.LONG ->
+                    "Kamu tiba-tiba diam memikirkan soal \"$topicHint\" ya? Ceritain aja ke aku, aku masih di sini nemenin kamu kok."
+                topicHint.isNotBlank() ->
+                    "Eh, kok jadi hening? Soal \"$topicHint\" tadi masih pengin aku bahas bareng kamu lho."
+                preset == VoicePreset.DINGIN ->
+                    "Kamu sibuk, atau lagi melamun? Aku masih nunggu jawabanmu."
+                else ->
+                    "Hei, jangan diam aja dong... Aku di sini nemenin kamu ngobrol, ada yang lagi kamu pikirin?"
+            }
+        } else {
+            when (replyStyle) {
+                ReplyStyle.SHORT ->
+                    if (topicHint.isNotBlank()) {
+                        "Aku beneran kepikiran terus soal itu... Menurutmu gimana kelanjutannya?"
+                    } else {
+                        "Rasanya makin nyaman ngobrol berdua sama kamu seperti ini."
+                    }
+                ReplyStyle.MEDIUM ->
+                    "Aku masih nunggu responsmu sambil merhatiin ekspresi kamu dari tadi. Kalau kamu mau lanjutin ceritanya atau bahas hal lain, aku siap dengerin semuanya."
+                ReplyStyle.LONG ->
+                    "Suasana di antara kita terasa makin hangat dan akrab sekarang. *Menggeser duduk sedikit lebih dekat lalu menarik napas pelan.* Aku pengin tahu lebih banyak tentang apa yang ada di pikiranmu saat ini—jangan sungkan buat cerita apa pun ke aku."
+            }
+        }
+        return "$actionPrefix $dialogue"
+    }
 
     suspend fun testApiKey(apiKey: String, modelName: String): Result<String> {
         return geminiApiService.verifyApiKey(
@@ -930,7 +1311,16 @@ class PersonaRepository(
             val character = characterDao.getCharacterByIdOnce(characterId)
                 ?: throw IllegalStateException("Karakter tidak ditemukan.")
             val avatarBase64 = avatarStorageHelper.encodeAvatarToBase64(character.avatarPath)
-            CharacterJsonCodec.toJsonString(character, avatarBase64)
+            val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
+            val profiles = characterMemoryDao.getProfilesForCharacterOnce(characterId)
+            val memoryItems = characterMemoryDao.getMemoryItemsForCharacterOnce(characterId)
+            CharacterJsonCodec.toJsonString(
+                character = character,
+                avatarBase64 = avatarBase64,
+                chatMessages = messages,
+                memoryProfiles = profiles,
+                memoryItems = memoryItems
+            )
         }
     }
 
@@ -981,7 +1371,7 @@ class PersonaRepository(
                 avatarStorageHelper.saveAvatarFromBase64(it)
             }
 
-            saveCharacter(
+            val newCharId = saveCharacter(
                 existingId = null,
                 name = payload.name,
                 avatarPath = savedAvatarPath,
@@ -994,6 +1384,36 @@ class PersonaRepository(
                 voiceSpeed = payload.voiceSpeed,
                 voiceStyleDescription = payload.voiceStyleDescription
             )
+
+            // Restore exported chat history if present
+            if (payload.chatMessages.isNotEmpty()) {
+                chatMessageDao.deleteAllMessagesForCharacter(newCharId)
+                payload.chatMessages.forEach { msg ->
+                    chatMessageDao.insertMessage(
+                        ChatMessageEntity(
+                            characterId = newCharId,
+                            role = msg.role,
+                            content = msg.content,
+                            timestamp = msg.timestamp,
+                            isGreeting = msg.isGreeting
+                        )
+                    )
+                }
+            }
+
+            // Restore exported memory profiles & archive items
+            payload.memoryProfiles.forEach { prof ->
+                characterMemoryDao.upsertProfile(
+                    CharacterJsonCodec.toProfileEntity(newCharId, prof)
+                )
+            }
+            payload.memoryItems.forEach { item ->
+                characterMemoryDao.upsertMemoryItem(
+                    CharacterJsonCodec.toItemEntity(newCharId, item)
+                )
+            }
+
+            newCharId
         }
     }
 }

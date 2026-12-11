@@ -3,6 +3,7 @@ package com.example.ui.shop
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.GiftCodeEntity
 import com.example.data.preferences.DiamondEconomy
 import com.example.data.repository.PersonaRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.launch
 
 data class DiamondShopUiState(
     val diamondBalance: Int = 0,
+    val isOwnerAccount: Boolean = false,
     val dailyLoginClaimed: Boolean = false,
     val dailyChatCount: Int = 0,
     val dailyChatClaimed: Boolean = false,
@@ -26,7 +28,10 @@ data class DiamondShopUiState(
     val redeemMessage: String? = null,
     val isRedeemSuccess: Boolean = false,
     val adultModePurchased: Boolean = false,
-    val isVipUnlocked: Boolean = false
+    val isVipUnlocked: Boolean = false,
+    val selectedGiftNominal: Int = 25,
+    val isCreatingGift: Boolean = false,
+    val giftCodes: List<GiftCodeEntity> = emptyList()
 ) {
     val chatTarget: Int get() = DiamondEconomy.DAILY_CHAT_TARGET
 }
@@ -38,18 +43,36 @@ class DiamondShopViewModel(
     private val redeemInputFlow = MutableStateFlow("")
     private val isRedeemingFlow = MutableStateFlow(false)
     private val redeemFeedbackFlow = MutableStateFlow<Pair<String, Boolean>?>(null)
+    private val selectedGiftNominalFlow = MutableStateFlow(25)
+    private val isCreatingGiftFlow = MutableStateFlow(false)
 
     private val _snackbarEvents = MutableSharedFlow<String>()
     val snackbarEvents = _snackbarEvents.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.syncOwnerByAccountIdIfMatched()
+        }
+    }
+
+    private val giftControlsFlow = combine(
+        selectedGiftNominalFlow,
+        isCreatingGiftFlow,
+        repository.observeGiftCodes()
+    ) { nominal, creating, codes ->
+        Triple(nominal, creating, codes)
+    }
 
     val uiState: StateFlow<DiamondShopUiState> = combine(
         repository.settingsFlow,
         redeemInputFlow,
         isRedeemingFlow,
-        redeemFeedbackFlow
-    ) { settings, redeemInput, isRedeeming, feedback ->
+        redeemFeedbackFlow,
+        giftControlsFlow
+    ) { settings, redeemInput, isRedeeming, feedback, giftControls ->
         DiamondShopUiState(
             diamondBalance = settings.diamondBalance,
+            isOwnerAccount = settings.isOwnerAccount,
             dailyLoginClaimed = settings.dailyLoginClaimedToday,
             dailyChatCount = settings.dailyChatCountToday,
             dailyChatClaimed = settings.dailyChatClaimedToday,
@@ -60,7 +83,10 @@ class DiamondShopViewModel(
             redeemMessage = feedback?.first,
             isRedeemSuccess = feedback?.second ?: false,
             adultModePurchased = settings.adultModePurchased,
-            isVipUnlocked = settings.isVipUnlocked
+            isVipUnlocked = settings.isVipUnlocked,
+            selectedGiftNominal = giftControls.first,
+            isCreatingGift = giftControls.second,
+            giftCodes = giftControls.third
         )
     }.stateIn(
         scope = viewModelScope,
@@ -71,6 +97,36 @@ class DiamondShopViewModel(
     fun onRedeemInputChange(value: String) {
         redeemInputFlow.value = value
         redeemFeedbackFlow.value = null
+    }
+
+    fun selectGiftNominal(amount: Int) {
+        if (amount in DiamondEconomy.GIFT_NOMINAL_OPTIONS) {
+            selectedGiftNominalFlow.value = amount
+        }
+    }
+
+    fun createGiftCode() {
+        if (isCreatingGiftFlow.value) return
+        val amount = selectedGiftNominalFlow.value
+        viewModelScope.launch {
+            isCreatingGiftFlow.value = true
+            val result = repository.createGiftCode(amount)
+            isCreatingGiftFlow.value = false
+            result.fold(
+                onSuccess = { gift ->
+                    _snackbarEvents.emit("Kode Gift ${gift.code} (+${gift.amount} 💎) berhasil dibuat!")
+                },
+                onFailure = { err ->
+                    _snackbarEvents.emit(err.message ?: "Gagal membuat kode gift.")
+                }
+            )
+        }
+    }
+
+    fun notifyCopiedGiftCode(code: String) {
+        viewModelScope.launch {
+            _snackbarEvents.emit("Kode Gift $code disalin.")
+        }
     }
 
     fun claimDailyLogin() {
@@ -123,9 +179,12 @@ class DiamondShopViewModel(
             val result = repository.redeemDiamondCode(code)
             isRedeemingFlow.value = false
             result.fold(
-                onSuccess = { reward ->
+                onSuccess = { outcome ->
                     redeemInputFlow.value = ""
-                    val msg = "Berhasil! +$reward Diamond langsung ditambahkan ke saldomu."
+                    val msg = when (outcome) {
+                        is DiamondEconomy.RedeemOutcome.DiamondsAdded ->
+                            "Berhasil! +${DiamondEconomy.formatDiamonds(outcome.reward)} Diamond ditambahkan (saldo: ${DiamondEconomy.formatDiamonds(outcome.newBalance)} 💎)."
+                    }
                     redeemFeedbackFlow.value = msg to true
                     _snackbarEvents.emit(msg)
                 },

@@ -12,9 +12,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CharacterEntity::class,
         ChatMessageEntity::class,
         GachaCardEntity::class,
-        GachaPoolCardEntity::class
+        GachaPoolCardEntity::class,
+        CharacterMemoryProfileEntity::class,
+        CharacterMemoryItemEntity::class,
+        GiftCodeEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -22,6 +25,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun chatMessageDao(): ChatMessageDao
     abstract fun gachaCardDao(): GachaCardDao
     abstract fun gachaPoolCardDao(): GachaPoolCardDao
+    abstract fun characterMemoryDao(): CharacterMemoryDao
+    abstract fun giftCodeDao(): GiftCodeDao
 
     companion object {
         @Volatile
@@ -106,6 +111,67 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS character_memory_profiles (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        characterId TEXT NOT NULL,
+                        scope TEXT NOT NULL,
+                        nickname TEXT NOT NULL DEFAULT '',
+                        age TEXT NOT NULL DEFAULT '',
+                        gender TEXT NOT NULL DEFAULT '',
+                        corePersonality TEXT NOT NULL DEFAULT '',
+                        likes TEXT NOT NULL DEFAULT '',
+                        dislikes TEXT NOT NULL DEFAULT '',
+                        identity TEXT NOT NULL DEFAULT '',
+                        origin TEXT NOT NULL DEFAULT '',
+                        currentLocation TEXT NOT NULL DEFAULT '',
+                        communicationStyle TEXT NOT NULL DEFAULT '',
+                        longTermGoals TEXT NOT NULL DEFAULT '',
+                        currentConcerns TEXT NOT NULL DEFAULT '',
+                        updatedAt INTEGER NOT NULL,
+                        FOREIGN KEY(characterId) REFERENCES characters(id) ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_character_memory_profiles_characterId ON character_memory_profiles(characterId)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS character_memory_items (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        characterId TEXT NOT NULL,
+                        category TEXT NOT NULL DEFAULT 'PERISTIWA_PENTING',
+                        content TEXT NOT NULL,
+                        isCore INTEGER NOT NULL DEFAULT 0,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        FOREIGN KEY(characterId) REFERENCES characters(id) ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_character_memory_items_characterId ON character_memory_items(characterId)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS gift_codes (
+                        code TEXT NOT NULL PRIMARY KEY,
+                        amount INTEGER NOT NULL,
+                        createdByAccountId TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        expiresAt INTEGER NOT NULL,
+                        isRedeemed INTEGER NOT NULL DEFAULT 0,
+                        redeemedAt INTEGER
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -113,7 +179,14 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "persona_ai_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
+                    )
                     .build()
                     .also { INSTANCE = it }
             }

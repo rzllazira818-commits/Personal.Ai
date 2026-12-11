@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,6 +82,7 @@ fun CharacterProfileScreen(
     onEditCharacter: (String) -> Unit,
     onOpenAffinity: (String) -> Unit,
     onOpenGacha: (String) -> Unit,
+    onOpenMemory: (String) -> Unit,
     onOpenDiamondShop: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -403,6 +405,27 @@ fun CharacterProfileScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+
+                    FilledTonalButton(
+                        onClick = { onOpenMemory(character.id) },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.primary
+                        ),
+                        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_memory_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Psychology,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Memori Karakter (Profile & Archive)")
                     }
 
                     if (uiState.gachaPoolCount < AffinityTier.MIN_GACHA_POOL_SIZE) {

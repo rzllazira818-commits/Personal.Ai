@@ -77,6 +77,7 @@ class UserProfileViewModel(
     init {
         viewModelScope.launch {
             repository.ensureUserAccountId()
+            repository.syncOwnerByAccountIdIfMatched()
             repository.expireAdultModeIfNeeded()
         }
     }

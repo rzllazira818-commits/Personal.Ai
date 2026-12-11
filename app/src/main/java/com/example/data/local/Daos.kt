@@ -110,3 +110,61 @@ interface GachaPoolCardDao {
     @Query("DELETE FROM gacha_pool_cards WHERE characterId = :characterId")
     suspend fun deletePoolForCharacter(characterId: String)
 }
+
+@Dao
+interface CharacterMemoryDao {
+    @Query("SELECT * FROM character_memory_profiles WHERE characterId = :characterId")
+    fun getProfilesForCharacter(characterId: String): Flow<List<CharacterMemoryProfileEntity>>
+
+    @Query("SELECT * FROM character_memory_profiles WHERE characterId = :characterId")
+    suspend fun getProfilesForCharacterOnce(characterId: String): List<CharacterMemoryProfileEntity>
+
+    @Query("SELECT * FROM character_memory_profiles WHERE id = :id LIMIT 1")
+    suspend fun getProfileByIdOnce(id: String): CharacterMemoryProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProfile(profile: CharacterMemoryProfileEntity)
+
+    @Query(
+        "SELECT * FROM character_memory_items WHERE characterId = :characterId ORDER BY isCore DESC, updatedAt DESC"
+    )
+    fun getMemoryItemsForCharacter(characterId: String): Flow<List<CharacterMemoryItemEntity>>
+
+    @Query(
+        "SELECT * FROM character_memory_items WHERE characterId = :characterId ORDER BY isCore DESC, updatedAt DESC"
+    )
+    suspend fun getMemoryItemsForCharacterOnce(characterId: String): List<CharacterMemoryItemEntity>
+
+    @Query("SELECT * FROM character_memory_items WHERE id = :id LIMIT 1")
+    suspend fun getMemoryItemByIdOnce(id: String): CharacterMemoryItemEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMemoryItem(item: CharacterMemoryItemEntity)
+
+    @Query("UPDATE character_memory_items SET isCore = :isCore, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateCorePin(id: String, isCore: Boolean, updatedAt: Long)
+
+    @Query("DELETE FROM character_memory_items WHERE id = :id")
+    suspend fun deleteMemoryItemById(id: String)
+
+    @Query("DELETE FROM character_memory_items WHERE characterId = :characterId")
+    suspend fun deleteAllMemoryItemsForCharacter(characterId: String)
+
+    @Query("DELETE FROM character_memory_profiles WHERE characterId = :characterId")
+    suspend fun deleteAllProfilesForCharacter(characterId: String)
+}
+
+@Dao
+interface GiftCodeDao {
+    @Query("SELECT * FROM gift_codes ORDER BY createdAt DESC")
+    fun getAllGiftCodes(): Flow<List<GiftCodeEntity>>
+
+    @Query("SELECT * FROM gift_codes WHERE code = :code LIMIT 1")
+    suspend fun getGiftCodeByCode(code: String): GiftCodeEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertGiftCode(giftCode: GiftCodeEntity)
+
+    @Query("UPDATE gift_codes SET isRedeemed = 1, redeemedAt = :redeemedAt WHERE code = :code")
+    suspend fun markGiftCodeRedeemed(code: String, redeemedAt: Long)
+}

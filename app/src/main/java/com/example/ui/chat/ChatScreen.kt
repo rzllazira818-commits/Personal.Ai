@@ -1,7 +1,6 @@
 package com.example.ui.chat
 
 import android.net.Uri
-import android.os.Build
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,6 +20,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,18 +49,23 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Share
@@ -99,16 +105,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -121,6 +128,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.delay
 import com.example.data.local.AffinityTier
 import com.example.data.local.CharacterEntity
 import com.example.data.local.ChatMessageEntity
@@ -135,13 +143,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     viewModel: ChatViewModel,
     onNavigateBack: () -> Unit,
     onOpenProfile: (String) -> Unit,
     onOpenPhone: (String) -> Unit,
+    onOpenMemory: (String) -> Unit,
     onEditCharacter: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDiamondShop: () -> Unit,
@@ -154,6 +163,7 @@ fun ChatScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var previewImagePath by remember { mutableStateOf<String?>(null) }
     var previewVideoPath by remember { mutableStateOf<String?>(null) }
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     val context = LocalContext.current
     val voiceManager = remember(context) { VoiceTtsManager(context) }
@@ -162,6 +172,25 @@ fun ChatScreen(
     DisposableEffect(voiceManager) {
         onDispose {
             voiceManager.release()
+        }
+    }
+
+    DisposableEffect(viewModel) {
+        viewModel.setScreenActive(true)
+        onDispose {
+            viewModel.setScreenActive(false)
+        }
+    }
+
+    LaunchedEffect(uiState.energyCooldownUntilMillis, uiState.showEnergyCooldownModal) {
+        while (uiState.energyCooldownUntilMillis > System.currentTimeMillis() || uiState.showEnergyCooldownModal) {
+            nowMillis = System.currentTimeMillis()
+            if (uiState.showEnergyCooldownModal &&
+                uiState.energyCooldownUntilMillis in 1L..nowMillis
+            ) {
+                viewModel.dismissEnergyCooldownModal()
+            }
+            delay(1000L)
         }
     }
 
@@ -226,15 +255,8 @@ fun ChatScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Immersive full-bleed character wallpaper with subtle blur + dark gradient overlay
+        // Crisp full-bleed character wallpaper (no blur) + subtle dark gradient scrim for readability
         if (wallpaperFile != null) {
-            val imageModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Modifier
-                    .fillMaxSize()
-                    .blur(6.dp)
-            } else {
-                Modifier.fillMaxSize()
-            }
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(wallpaperFile)
@@ -242,7 +264,8 @@ fun ChatScreen(
                     .build(),
                 contentDescription = "Wallpaper ruang obrolan",
                 contentScale = ContentScale.Crop,
-                modifier = imageModifier
+                filterQuality = FilterQuality.High,
+                modifier = Modifier.fillMaxSize()
             )
             Box(
                 modifier = Modifier
@@ -250,9 +273,9 @@ fun ChatScreen(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xBD070B13),
-                                Color(0xAD070B13),
-                                Color(0xC7070B13)
+                                Color(0xA6070B13),
+                                Color(0x94070B13),
+                                Color(0xBF070B13)
                             )
                         )
                     )
@@ -331,12 +354,23 @@ fun ChatScreen(
                     actions = {
                         if (character != null) {
                             IconButton(
+                                onClick = { onOpenMemory(character.id) },
+                                modifier = Modifier.testTag("chat_open_memory_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Psychology,
+                                    contentDescription = "Buka memori ${character.name}",
+                                    tint = Color.White
+                                )
+                            }
+
+                            IconButton(
                                 onClick = viewModel::requestOpenCharacterPhone,
                                 modifier = Modifier.testTag("open_character_phone_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Smartphone,
-                                    contentDescription = "Buka HP pribadi ${character.name} (${DiamondEconomy.COST_OPEN_PHONE} Diamond)",
+                                    contentDescription = "Buka HP pribadi ${character.name}",
                                     tint = Color.White
                                 )
                             }
@@ -383,6 +417,14 @@ fun ChatScreen(
                             ) {
                                 if (character != null) {
                                     DropdownMenuItem(
+                                        text = { Text("Memori Karakter") },
+                                        leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onOpenMemory(character.id)
+                                        }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("Profil & Kedekatan") },
                                         leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
                                         onClick = {
@@ -420,6 +462,30 @@ fun ChatScreen(
                                             menuExpanded = false
                                             viewModel.toggleAutoVoice()
                                         }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text("Pesan Lanjutan Otomatis")
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Switch(
+                                                    checked = uiState.proactiveFollowUpEnabled,
+                                                    onCheckedChange = null
+                                                )
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            viewModel.toggleProactiveFollowUp()
+                                        },
+                                        modifier = Modifier.testTag("chat_proactive_toggle")
                                     )
                                     DropdownMenuItem(
                                         text = { Text("Edit Karakter") },
@@ -523,7 +589,7 @@ fun ChatScreen(
                                 )
                             }
                             TextButton(
-                                onClick = viewModel::openAiKeyGuide,
+                                onClick = onOpenSettings,
                                 modifier = Modifier.testTag("chat_open_settings_button")
                             ) {
                                 Text(
@@ -535,7 +601,7 @@ fun ChatScreen(
                     }
                 }
 
-                // Compact Quick Action Strip: Diamond pill, Pap/Video requests, and Reply Style chips
+                // Compact Quick Action Strip: Diamond pill, Energy badge, Pap/Video requests, and Reply Style chips
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -549,6 +615,51 @@ fun ChatScreen(
                         claimableCount = uiState.claimableDailyCount,
                         onClick = onOpenDiamondShop,
                         testTagName = "chat_diamond_pill"
+                    )
+
+                    val isCooldownActive = !uiState.isOwnerAccount &&
+                        uiState.sessionEnergyRemaining <= 0 &&
+                        uiState.energyCooldownUntilMillis > nowMillis
+                    val energyChipLabel = when {
+                        uiState.isOwnerAccount -> "∞ VIP"
+                        isCooldownActive -> "⏳ ${formatCountdownMmSs(uiState.energyCooldownUntilMillis - nowMillis)}"
+                        else -> "${uiState.sessionEnergyRemaining}/${DiamondEconomy.MAX_SESSION_ENERGY}"
+                    }
+                    AssistChip(
+                        onClick = {
+                            if (isCooldownActive) {
+                                viewModel.openEnergyCooldownModal()
+                            } else if (!uiState.isOwnerAccount && uiState.sessionEnergyRemaining <= 3) {
+                                viewModel.openEnergyCooldownModal()
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isCooldownActive) Icons.Rounded.HourglassTop else Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = when {
+                                    uiState.isOwnerAccount -> Color(0xFFFBBF24)
+                                    isCooldownActive -> Color(0xFFF472B6)
+                                    else -> Color(0xFF34D399)
+                                },
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = energyChipLabel,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = Color(0x99101726),
+                            labelColor = if (isCooldownActive) Color(0xFFFBCFE8) else Color(0xFFE2E8F0)
+                        ),
+                        border = AssistChipDefaults.assistChipBorder(
+                            enabled = true,
+                            borderColor = if (isCooldownActive) Color(0x88F472B6) else Color.White.copy(alpha = 0.16f)
+                        ),
+                        modifier = Modifier.testTag("chat_energy_chip")
                     )
 
                     AssistChip(
@@ -701,6 +812,8 @@ fun ChatScreen(
                                     onImageClick = { path -> previewImagePath = path },
                                     onVideoClick = { path -> previewVideoPath = path },
                                     showLastMessageActions = isLast && !uiState.isTyping,
+                                    onContinueLastMessage = viewModel::continueLastNarrative,
+                                    onRegenerateLastMessage = viewModel::regenerateLastCharacterReply,
                                     onEditLastMessage = viewModel::requestEditLastMessage,
                                     onDeleteLastMessage = viewModel::requestDeleteLastMessage
                                 )
@@ -1147,6 +1260,111 @@ fun ChatScreen(
             onDismiss = viewModel::dismissAiKeyGuide
         )
     }
+
+    // Session Energy Cooldown Modal (30m cooldown or Skip with 15 Diamonds; no external ads)
+    if (uiState.showEnergyCooldownModal) {
+        val targetUntil = uiState.energyCooldownUntilMillis
+        val remMillis = when {
+            targetUntil > nowMillis -> targetUntil - nowMillis
+            uiState.cooldownRemainingMillis > 0L -> uiState.cooldownRemainingMillis
+            else -> 0L
+        }
+        val canAffordSkip = uiState.diamondBalance >= DiamondEconomy.COST_SKIP_COOLDOWN
+
+        AlertDialog(
+            onDismissRequest = viewModel::dismissEnergyCooldownModal,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.HourglassTop,
+                    contentDescription = null,
+                    tint = Color(0xFFF472B6),
+                    modifier = Modifier.size(32.dp)
+                )
+            },
+            title = {
+                Text("Energi Obrolan Sesi Habis")
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Kamu telah mencapai batas ${DiamondEconomy.MAX_SESSION_ENERGY} pesan untuk sesi ini. Energi akan pulih penuh secara otomatis dalam:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, Color(0x66F472B6)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = formatCountdownMmSs(remMillis),
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFFF472B6),
+                                modifier = Modifier.testTag("energy_cooldown_countdown_text")
+                            )
+                            Text(
+                                text = "Jeda istirahat 30 menit",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Atau lewati waktu tunggu sekarang menggunakan ${DiamondEconomy.COST_SKIP_COOLDOWN} Diamond (saldo kamu: ${DiamondEconomy.formatDiamonds(uiState.diamondBalance)} 💎).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                if (canAffordSkip) {
+                    Button(
+                        onClick = { viewModel.skipEnergyCooldown(onOpenDiamondShop) },
+                        modifier = Modifier.testTag("skip_energy_cooldown_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FastForward,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Lewati (${DiamondEconomy.COST_SKIP_COOLDOWN} 💎)")
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            viewModel.dismissEnergyCooldownModal()
+                            onOpenDiamondShop()
+                        },
+                        modifier = Modifier.testTag("energy_go_diamond_shop_button")
+                    ) {
+                        Text("Isi Diamond / Misi")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = viewModel::dismissEnergyCooldownModal,
+                    modifier = Modifier.testTag("energy_wait_button")
+                ) {
+                    Text("Tunggu")
+                }
+            }
+        )
+    }
+}
+
+private fun formatCountdownMmSs(millis: Long): String {
+    val totalSec = (millis.coerceAtLeast(0L) / 1000L).toInt()
+    val min = totalSec / 60
+    val sec = totalSec % 60
+    return String.format(Locale.US, "%02d:%02d", min, sec)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1285,6 +1503,7 @@ private fun WallpaperPickerBottomSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatMessageBubble(
     message: ChatMessageEntity,
@@ -1297,6 +1516,8 @@ private fun ChatMessageBubble(
     onImageClick: (String) -> Unit,
     onVideoClick: (String) -> Unit,
     showLastMessageActions: Boolean,
+    onContinueLastMessage: () -> Unit,
+    onRegenerateLastMessage: () -> Unit,
     onEditLastMessage: () -> Unit,
     onDeleteLastMessage: () -> Unit
 ) {
@@ -1535,14 +1756,58 @@ private fun ChatMessageBubble(
         }
 
         if (showLastMessageActions) {
-            Row(
+            FlowRow(
                 modifier = Modifier.padding(
                     top = 2.dp,
                     start = if (isUser) 0.dp else 38.dp
                 ),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                TextButton(
+                    onClick = onContinueLastMessage,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("continue_last_message_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FastForward,
+                        contentDescription = "Lanjutkan obrolan karakter",
+                        modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Lanjutkan",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                if (!isUser && !message.isGreeting) {
+                    TextButton(
+                        onClick = onRegenerateLastMessage,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("regenerate_last_message_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Regenerasi balasan karakter",
+                            modifier = Modifier.size(15.dp),
+                            tint = Color(0xFFBAE6FD)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Regenerasi",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFFBAE6FD)
+                        )
+                    }
+                }
+
                 TextButton(
                     onClick = onEditLastMessage,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),

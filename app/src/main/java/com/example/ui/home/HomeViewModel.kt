@@ -53,6 +53,8 @@ class HomeViewModel(
 
     init {
         viewModelScope.launch {
+            repository.ensureUserAccountId()
+            repository.syncOwnerByAccountIdIfMatched()
             repository.expireAdultModeIfNeeded()
         }
     }

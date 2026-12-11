@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -29,14 +32,18 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Redeem
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -50,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,11 +67,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.GiftCodeEntity
 import com.example.data.preferences.DiamondEconomy
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,6 +90,8 @@ fun DiamondShopScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val clipboardManager = LocalClipboardManager.current
 
     LaunchedEffect(viewModel) {
         viewModel.snackbarEvents.collect { msg ->
@@ -124,6 +140,7 @@ fun DiamondShopScreen(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
@@ -415,10 +432,23 @@ fun DiamondShopScreen(
                         }
 
                         Text(
-                            text = "Masukkan Kode Redeem dari hasil pembayaran atau voucher promo untuk menambah saldo Diamond secara instan.",
+                            text = "Masukkan Kode Redeem atau Kode Gift (GIFT-...) untuk menambah saldo Diamond secara instan.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0x1E38BDF8),
+                            border = BorderStroke(1.dp, Color(0x4438BDF8))
+                        ) {
+                            Text(
+                                text = "Periode Aktif ${DiamondEconomy.ACTIVE_REDEEM_PERIOD} • Berlaku s/d ${DiamondEconomy.ACTIVE_PERIOD_EXPIRES_LABEL}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFBAE6FD),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -429,8 +459,18 @@ fun DiamondShopScreen(
                                 value = uiState.redeemInput,
                                 onValueChange = viewModel::onRedeemInputChange,
                                 label = { Text("Kode Redeem") },
-                                placeholder = { Text("Masukkan kode voucher…") },
+                                placeholder = { Text("Masukkan kode…") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Characters,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        focusManager.clearFocus()
+                                        viewModel.redeemCode()
+                                    }
+                                ),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -442,7 +482,10 @@ fun DiamondShopScreen(
                             )
 
                             Button(
-                                onClick = viewModel::redeemCode,
+                                onClick = {
+                                    focusManager.clearFocus()
+                                    viewModel.redeemCode()
+                                },
                                 enabled = !uiState.isRedeeming,
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -498,7 +541,204 @@ fun DiamondShopScreen(
                     }
                 }
 
+                // Create Gift Code Card (Buat Kode Gift)
+                CreateGiftCodeCard(
+                    selectedNominal = uiState.selectedGiftNominal,
+                    diamondBalance = uiState.diamondBalance,
+                    isCreatingGift = uiState.isCreatingGift,
+                    giftCodes = uiState.giftCodes,
+                    onSelectNominal = viewModel::selectGiftNominal,
+                    onCreateGift = viewModel::createGiftCode,
+                    onCopyCode = { code ->
+                        clipboardManager.setText(AnnotatedString(code))
+                        viewModel.notifyCopiedGiftCode(code)
+                    },
+                    onShareCode = { gift ->
+                        val shareText = "Hadiah ${gift.amount} Diamond VelvetChat untukmu! Masukkan kode: ${gift.code} di menu Toko Diamond -> Kode Redeem (berlaku 7 hari)."
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, shareText)
+                        }
+                        context.startActivity(
+                            Intent.createChooser(shareIntent, "Bagikan Kode Gift ${gift.code}")
+                        )
+                    }
+                )
+
                 Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateGiftCodeCard(
+    selectedNominal: Int,
+    diamondBalance: Int,
+    isCreatingGift: Boolean,
+    giftCodes: List<GiftCodeEntity>,
+    onSelectNominal: (Int) -> Unit,
+    onCreateGift: () -> Unit,
+    onCopyCode: (String) -> Unit,
+    onShareCode: (GiftCodeEntity) -> Unit
+) {
+    val canAfford = diamondBalance >= selectedNominal
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.CardGiftcard,
+                    contentDescription = null,
+                    tint = Color(0xFFF472B6)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Buat Kode Gift",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+
+            Text(
+                text = "Bagikan Diamond milikmu sebagai Kode Gift (GIFT-XXXXX). Saldo terpotong langsung saat dibuat, berlaku 7 hari, dan hanya bisa diklaim 1 kali.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DiamondEconomy.GIFT_NOMINAL_OPTIONS.forEach { nominal ->
+                    val selected = selectedNominal == nominal
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectNominal(nominal) },
+                        label = { Text("$nominal 💎") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("gift_nominal_$nominal")
+                    )
+                }
+            }
+
+            Button(
+                onClick = onCreateGift,
+                enabled = canAfford && !isCreatingGift,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("create_gift_code_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CardGiftcard,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    if (canAfford) {
+                        "Buat Kode Gift ($selectedNominal 💎)"
+                    } else {
+                        "Saldo Kurang (Butuh $selectedNominal 💎)"
+                    }
+                )
+            }
+
+            if (giftCodes.isNotEmpty()) {
+                Text(
+                    text = "Riwayat Kode Gift Dibuat (${giftCodes.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val now = System.currentTimeMillis()
+                    giftCodes.take(10).forEach { gift ->
+                        val isExpired = !gift.isRedeemed && now > gift.expiresAt
+                        val statusText = when {
+                            gift.isRedeemed -> "Sudah Diklaim"
+                            isExpired -> "Kedaluwarsa"
+                            else -> "Aktif s/d ${DiamondEconomy.formatExpiryDate(gift.expiresAt)}"
+                        }
+                        val statusColor = when {
+                            gift.isRedeemed -> MaterialTheme.colorScheme.onSurfaceVariant
+                            isExpired -> MaterialTheme.colorScheme.error
+                            else -> Color(0xFF34D399)
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "${gift.code} • +${gift.amount} 💎",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = statusText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = statusColor
+                                    )
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { onCopyCode(gift.code) },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("copy_gift_${gift.code}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = "Salin kode gift",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onShareCode(gift) },
+                                        enabled = !gift.isRedeemed && !isExpired,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("share_gift_${gift.code}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Share,
+                                            contentDescription = "Bagikan kode gift",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

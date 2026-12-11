@@ -25,7 +25,7 @@ class AvatarStorageHelper(private val context: Context) {
         saveImageFromUri(uri, folder = "user_avatars", maxDim = 512)
 
     suspend fun saveWallpaperFromUri(uri: Uri): String? =
-        saveImageFromUri(uri, folder = "wallpapers", maxDim = 1440)
+        saveImageFromUri(uri, folder = "wallpapers", maxDim = 2048)
 
     suspend fun saveAvatarFromBase64(base64String: String): String? =
         saveImageFromBase64(base64String, folder = "avatars", maxDim = 768)
@@ -138,7 +138,7 @@ class AvatarStorageHelper(private val context: Context) {
 
         val outFile = File(subDir(folder), "${folder}_${UUID.randomUUID()}.jpg")
         val baos = ByteArrayOutputStream()
-        scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 88, baos)
+        scaledBitmap.compress(Bitmap.CompressFormat.JPEG, 92, baos)
         scaledBitmap.recycle()
 
         FileOutputStream(outFile).use { fos ->

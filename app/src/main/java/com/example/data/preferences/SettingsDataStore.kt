@@ -29,6 +29,17 @@ object DiamondEconomy {
     const val COST_CREATE_VIDEO = 100
     const val COST_GACHA_PULL = 30
     const val COST_ADULT_MODE_30_DAYS = 120
+    const val COST_CORE_MEMORY = 120
+    const val COST_SKIP_COOLDOWN = 15
+
+    const val MAX_SESSION_ENERGY = 15
+    const val ENERGY_COOLDOWN_MINUTES = 30L
+    const val ENERGY_COOLDOWN_MILLIS = ENERGY_COOLDOWN_MINUTES * 60L * 1000L
+
+    const val GIFT_EXPIRY_DAYS = 7L
+    const val GIFT_EXPIRY_MILLIS = GIFT_EXPIRY_DAYS * 24L * 60L * 60L * 1000L
+    val GIFT_NOMINAL_OPTIONS = listOf(25, 50, 100)
+
     const val ADULT_MODE_DURATION_DAYS = 30L
     const val ADULT_MODE_DURATION_MILLIS = ADULT_MODE_DURATION_DAYS * 24L * 60L * 60L * 1000L
     const val OWNER_DEVELOPER_DIAMONDS = 999_999
@@ -40,6 +51,14 @@ object DiamondEconomy {
 
     const val GOOGLE_AI_STUDIO_KEY_URL = "https://aistudio.google.com/app/apikey"
     const val EXTERNAL_TOPUP_URL = "https://trakteer.id"
+
+    const val ACTIVE_REDEEM_PERIOD = "2026-W50"
+    const val ACTIVE_PERIOD_REF_DATE = "2026-12-11"
+    const val ACTIVE_PERIOD_EXPIRES_LABEL = "18 Des 2026"
+    // 2026-12-18 23:59:59 UTC
+    const val ACTIVE_PERIOD_EXPIRES_AT_MILLIS = 1_797_638_399_000L
+    // 2026-12-06 23:59:59 UTC (end of 2026-W49)
+    private const val PREV_PERIOD_EXPIRES_AT_MILLIS = 1_796_601_599_000L
 
     data class TopUpPackage(
         val id: String,
@@ -73,13 +92,32 @@ object DiamondEconomy {
         )
     )
 
-    val REDEEM_CODES: Map<String, Int> = mapOf(
-        "VELVETSTART" to 150,
-        "VELVET100" to 100,
-        "VELVET240" to 240,
-        "VELVET820" to 820,
-        "VELVET1500" to 1500
+    data class PeriodRedeemCode(
+        val code: String,
+        val reward: Int,
+        val periodId: String,
+        val expiresAtMillis: Long
     )
+
+    val PERIOD_REDEEM_CODES: Map<String, PeriodRedeemCode> = mapOf(
+        // Active period 2026-W50 (ref 2026-12-11, expires 2026-12-18)
+        "DIAMOND240" to PeriodRedeemCode("DIAMOND240", 240, ACTIVE_REDEEM_PERIOD, ACTIVE_PERIOD_EXPIRES_AT_MILLIS),
+        "DIAMOND820" to PeriodRedeemCode("DIAMOND820", 820, ACTIVE_REDEEM_PERIOD, ACTIVE_PERIOD_EXPIRES_AT_MILLIS),
+        "DIAMOND1500" to PeriodRedeemCode("DIAMOND1500", 1500, ACTIVE_REDEEM_PERIOD, ACTIVE_PERIOD_EXPIRES_AT_MILLIS),
+        "VELVETTEST100" to PeriodRedeemCode("VELVETTEST100", 100, ACTIVE_REDEEM_PERIOD, ACTIVE_PERIOD_EXPIRES_AT_MILLIS),
+        // Expired legacy period codes (2026-W49 and older)
+        "VELVETSTART" to PeriodRedeemCode("VELVETSTART", 150, "2026-W49", PREV_PERIOD_EXPIRES_AT_MILLIS),
+        "VELVET100" to PeriodRedeemCode("VELVET100", 100, "2026-W49", PREV_PERIOD_EXPIRES_AT_MILLIS),
+        "VELVET240" to PeriodRedeemCode("VELVET240", 240, "2026-W49", PREV_PERIOD_EXPIRES_AT_MILLIS),
+        "VELVET820" to PeriodRedeemCode("VELVET820", 820, "2026-W49", PREV_PERIOD_EXPIRES_AT_MILLIS),
+        "VELVET1500" to PeriodRedeemCode("VELVET1500", 1500, "2026-W49", PREV_PERIOD_EXPIRES_AT_MILLIS),
+        "VELVET2026W49" to PeriodRedeemCode("VELVET2026W49", 100, "2026-W49", PREV_PERIOD_EXPIRES_AT_MILLIS),
+        "DIAMOND100W49" to PeriodRedeemCode("DIAMOND100W49", 100, "2026-W49", PREV_PERIOD_EXPIRES_AT_MILLIS)
+    )
+
+    sealed interface RedeemOutcome {
+        data class DiamondsAdded(val code: String, val reward: Int, val newBalance: Int) : RedeemOutcome
+    }
 
     fun todayDateKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
@@ -125,6 +163,7 @@ data class AppSettings(
     val temperature: Float = DEFAULT_TEMPERATURE,
     val replyStyle: ReplyStyle = ReplyStyle.SHORT,
     val autoVoiceEnabled: Boolean = false,
+    val proactiveFollowUpEnabled: Boolean = true,
     val ageVerified18Plus: Boolean = false,
     val adultModeEnabled: Boolean = false,
     val adultModePurchased: Boolean = false,
@@ -132,6 +171,8 @@ data class AppSettings(
     val isVipUnlocked: Boolean = false,
     val isOwnerBypass: Boolean = false,
     val diamondBalance: Int = 0,
+    val sessionEnergyRemaining: Int = DiamondEconomy.MAX_SESSION_ENERGY,
+    val energyCooldownUntilMillis: Long = 0L,
     val dailyLoginClaimedToday: Boolean = false,
     val dailyChatCountToday: Int = 0,
     val dailyChatClaimedToday: Boolean = false,
@@ -143,11 +184,17 @@ data class AppSettings(
     val userAvatarPath: String? = null,
     val userAccountId: String = "VC-104829"
 ) {
+    val isOwnerAccount: Boolean
+        get() = isOwnerBypass || userAccountId.equals(OWNER_ACCOUNT_ID, ignoreCase = true)
+
     val hasActiveAdultAccess: Boolean
-        get() = isOwnerBypass || isVipUnlocked || (adultModePurchased && adultModeExpiresAtMillis > System.currentTimeMillis())
+        get() = isOwnerAccount || isVipUnlocked || (adultModePurchased && adultModeExpiresAtMillis > System.currentTimeMillis())
 
     val hasPermanentAdultAccess: Boolean
-        get() = isOwnerBypass || isVipUnlocked
+        get() = isOwnerAccount || isVipUnlocked
+
+    val isEnergyCooldownActive: Boolean
+        get() = !isOwnerAccount && energyCooldownUntilMillis > System.currentTimeMillis() && sessionEnergyRemaining <= 0
 
     val claimableDailyRewardsCount: Int
         get() {
@@ -163,10 +210,14 @@ data class AppSettings(
         const val DEFAULT_MODEL = MODEL_FLASH_LITE
         const val DEFAULT_TEMPERATURE = 0.8f
         const val OWNER_SECRET_PIN = "1101"
+        const val OWNER_ACCOUNT_ID = "VC-275918"
         const val ADULT_VERIFICATION_CODE = "VELVET18OK"
         val AVAILABLE_MODELS = listOf(MODEL_FLASH_LITE)
     }
 }
+
+class SessionEnergyCooldownException(val remainingMillis: Long) :
+    IllegalStateException("Energi obrolan sesi habis. Tunggu jeda 30 menit atau lewati dengan 15 Diamond.")
 
 class SettingsDataStore(private val context: Context) {
     private val keyApiKey = stringPreferencesKey("gemini_api_key")
@@ -174,6 +225,7 @@ class SettingsDataStore(private val context: Context) {
     private val keyTemperature = floatPreferencesKey("gemini_temperature")
     private val keyReplyStyle = stringPreferencesKey("reply_style")
     private val keyAutoVoice = booleanPreferencesKey("auto_voice_enabled")
+    private val keyProactiveFollowUp = booleanPreferencesKey("proactive_follow_up_enabled")
     private val keyAgeVerified = booleanPreferencesKey("age_verified_18_plus")
     private val keyAdultMode = booleanPreferencesKey("adult_mode_enabled")
     private val keyAdultModePurchased = booleanPreferencesKey("adult_mode_purchased")
@@ -182,6 +234,8 @@ class SettingsDataStore(private val context: Context) {
     private val keyOwnerBypass = booleanPreferencesKey("owner_bypass")
 
     private val keyDiamondBalance = intPreferencesKey("diamond_balance")
+    private val keySessionEnergy = intPreferencesKey("session_energy_remaining")
+    private val keyEnergyCooldownUntil = longPreferencesKey("energy_cooldown_until_millis")
     private val keyMissionDate = stringPreferencesKey("daily_mission_date")
     private val keyDailyLoginClaimed = booleanPreferencesKey("daily_login_claimed")
     private val keyDailyChatCount = intPreferencesKey("daily_chat_count")
@@ -207,12 +261,40 @@ class SettingsDataStore(private val context: Context) {
         val isSameDay = storedDate == today
 
         val now = System.currentTimeMillis()
-        val ownerBypass = prefs[keyOwnerBypass] ?: false
-        val vipUnlocked = prefs[keyVipUnlocked] ?: false
+        val storedAccountId = prefs[keyUserAccountId]?.takeIf { it.isNotBlank() } ?: "VC-104829"
+        val isMatchedOwnerId = storedAccountId.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
+        val ownerBypass = (prefs[keyOwnerBypass] ?: false) || isMatchedOwnerId
+        val vipUnlocked = (prefs[keyVipUnlocked] ?: false) || ownerBypass
         val expiresAtMillis = prefs[keyAdultModeExpiresAt] ?: 0L
         val has30DayPass = expiresAtMillis > now
         val hasAdultPass = ownerBypass || vipUnlocked || has30DayPass
-        val effectiveAdultEnabled = (prefs[keyAdultMode] ?: false) && hasAdultPass
+        val effectiveAdultEnabled = if (ownerBypass) {
+            true
+        } else {
+            (prefs[keyAdultMode] ?: false) && hasAdultPass
+        }
+
+        val rawCooldownUntil = prefs[keyEnergyCooldownUntil] ?: 0L
+        val rawEnergy = prefs[keySessionEnergy] ?: DiamondEconomy.MAX_SESSION_ENERGY
+        val effectiveEnergy: Int
+        val effectiveCooldownUntil: Long
+        if (ownerBypass) {
+            effectiveEnergy = DiamondEconomy.MAX_SESSION_ENERGY
+            effectiveCooldownUntil = 0L
+        } else if (rawCooldownUntil in 1L..now) {
+            effectiveEnergy = DiamondEconomy.MAX_SESSION_ENERGY
+            effectiveCooldownUntil = 0L
+        } else {
+            effectiveEnergy = rawEnergy.coerceIn(0, DiamondEconomy.MAX_SESSION_ENERGY)
+            effectiveCooldownUntil = rawCooldownUntil
+        }
+
+        val storedDiamonds = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
+        val effectiveDiamonds = if (ownerBypass) {
+            maxOf(storedDiamonds, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
+        } else {
+            storedDiamonds
+        }
 
         AppSettings(
             apiKey = prefs[keyApiKey].orEmpty(),
@@ -220,13 +302,16 @@ class SettingsDataStore(private val context: Context) {
             temperature = prefs[keyTemperature] ?: AppSettings.DEFAULT_TEMPERATURE,
             replyStyle = ReplyStyle.fromStored(prefs[keyReplyStyle]),
             autoVoiceEnabled = prefs[keyAutoVoice] ?: false,
-            ageVerified18Plus = prefs[keyAgeVerified] ?: false,
+            proactiveFollowUpEnabled = prefs[keyProactiveFollowUp] ?: true,
+            ageVerified18Plus = (prefs[keyAgeVerified] ?: false) || ownerBypass,
             adultModeEnabled = effectiveAdultEnabled,
-            adultModePurchased = has30DayPass,
+            adultModePurchased = has30DayPass || ownerBypass,
             adultModeExpiresAtMillis = if (has30DayPass) expiresAtMillis else 0L,
             isVipUnlocked = vipUnlocked,
             isOwnerBypass = ownerBypass,
-            diamondBalance = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0),
+            diamondBalance = effectiveDiamonds,
+            sessionEnergyRemaining = effectiveEnergy,
+            energyCooldownUntilMillis = effectiveCooldownUntil,
             dailyLoginClaimedToday = if (isSameDay) (prefs[keyDailyLoginClaimed] ?: false) else false,
             dailyChatCountToday = if (isSameDay) (prefs[keyDailyChatCount] ?: 0).coerceAtLeast(0) else 0,
             dailyChatClaimedToday = if (isSameDay) (prefs[keyDailyChatClaimed] ?: false) else false,
@@ -236,7 +321,7 @@ class SettingsDataStore(private val context: Context) {
             userName = prefs[keyUserName]?.takeIf { it.isNotBlank() } ?: "Pengguna Velvet",
             userBio = prefs[keyUserBio] ?: "Mencari teman ngobrol hangat & cerita roleplay seru.",
             userAvatarPath = prefs[keyUserAvatarPath],
-            userAccountId = prefs[keyUserAccountId]?.takeIf { it.isNotBlank() } ?: "VC-104829"
+            userAccountId = if (ownerBypass) AppSettings.OWNER_ACCOUNT_ID else storedAccountId
         )
     }
 
@@ -277,12 +362,45 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
+    suspend fun saveProactiveFollowUpEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[keyProactiveFollowUp] = enabled
+        }
+    }
+
     suspend fun ensureUserAccountId() {
         context.settingsDataStore.edit { prefs ->
             if (prefs[keyUserAccountId].isNullOrBlank()) {
-                val randomNum = kotlin.random.Random.nextInt(100000, 999999)
+                var randomNum: Int
+                do {
+                    randomNum = kotlin.random.Random.nextInt(100000, 999999)
+                } while ("VC-$randomNum" == AppSettings.OWNER_ACCOUNT_ID)
                 prefs[keyUserAccountId] = "VC-$randomNum"
             }
+            syncOwnerPrefsIfMatched(prefs)
+        }
+    }
+
+    suspend fun syncOwnerByAccountIdIfMatched() {
+        context.settingsDataStore.edit { prefs ->
+            syncOwnerPrefsIfMatched(prefs)
+        }
+    }
+
+    private fun syncOwnerPrefsIfMatched(prefs: androidx.datastore.preferences.core.MutablePreferences) {
+        val currentId = prefs[keyUserAccountId]?.trim().orEmpty()
+        val isOwner = currentId.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true) ||
+            (prefs[keyOwnerBypass] == true)
+        if (isOwner) {
+            prefs[keyUserAccountId] = AppSettings.OWNER_ACCOUNT_ID
+            prefs[keyOwnerBypass] = true
+            prefs[keyVipUnlocked] = true
+            prefs[keyAdultModePurchased] = true
+            prefs[keyAgeVerified] = true
+            prefs[keyAdultMode] = true
+            prefs[keyDiamondBalance] = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
+            prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
+            prefs[keyEnergyCooldownUntil] = 0L
         }
     }
 
@@ -309,6 +427,7 @@ class SettingsDataStore(private val context: Context) {
     suspend fun expireAdultModeIfNeeded() {
         val now = System.currentTimeMillis()
         context.settingsDataStore.edit { prefs ->
+            syncOwnerPrefsIfMatched(prefs)
             val vip = prefs[keyVipUnlocked] ?: false
             val owner = prefs[keyOwnerBypass] ?: false
             val expiresAt = prefs[keyAdultModeExpiresAt] ?: 0L
@@ -326,6 +445,7 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setAdultModeEnabled(enabled: Boolean) {
         val now = System.currentTimeMillis()
         context.settingsDataStore.edit { prefs ->
+            syncOwnerPrefsIfMatched(prefs)
             val vip = prefs[keyVipUnlocked] ?: false
             val owner = prefs[keyOwnerBypass] ?: false
             val expiresAt = prefs[keyAdultModeExpiresAt] ?: 0L
@@ -350,6 +470,7 @@ class SettingsDataStore(private val context: Context) {
         val now = System.currentTimeMillis()
 
         context.settingsDataStore.edit { prefs ->
+            syncOwnerPrefsIfMatched(prefs)
             val vip = prefs[keyVipUnlocked] ?: false
             val owner = prefs[keyOwnerBypass] ?: false
             val existingExpiresAt = prefs[keyAdultModeExpiresAt] ?: 0L
@@ -385,12 +506,15 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun activateOwnerVipPermanent() {
         context.settingsDataStore.edit { prefs ->
+            prefs[keyUserAccountId] = AppSettings.OWNER_ACCOUNT_ID
             prefs[keyVipUnlocked] = true
             prefs[keyOwnerBypass] = true
             prefs[keyAdultModePurchased] = true
             prefs[keyAgeVerified] = true
             prefs[keyAdultMode] = true
             prefs[keyDiamondBalance] = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
+            prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
+            prefs[keyEnergyCooldownUntil] = 0L
         }
     }
 
@@ -400,12 +524,19 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
-    suspend fun addDiamonds(amount: Int) {
-        if (amount <= 0) return
+    suspend fun addDiamonds(amount: Int): Int {
+        if (amount <= 0) return getSettingsOnce().diamondBalance
+        var updated = 0
         context.settingsDataStore.edit { prefs ->
             val current = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
-            prefs[keyDiamondBalance] = current + amount
+            updated = current + amount
+            prefs[keyDiamondBalance] = updated
+            syncOwnerPrefsIfMatched(prefs)
+            if (prefs[keyOwnerBypass] == true) {
+                updated = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
+            }
         }
+        return updated
     }
 
     suspend fun spendDiamonds(amount: Int, actionLabel: String): Result<Int> {
@@ -415,6 +546,14 @@ class SettingsDataStore(private val context: Context) {
         var currentBalance = 0
 
         context.settingsDataStore.edit { prefs ->
+            syncOwnerPrefsIfMatched(prefs)
+            val isOwner = (prefs[keyOwnerBypass] == true) ||
+                prefs[keyUserAccountId].equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
+            if (isOwner) {
+                newBalance = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
+                prefs[keyDiamondBalance] = newBalance
+                return@edit
+            }
             currentBalance = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
             if (currentBalance < amount) {
                 insufficient = true
@@ -432,6 +571,94 @@ class SettingsDataStore(private val context: Context) {
             )
         } else {
             Result.success(newBalance)
+        }
+    }
+
+    suspend fun consumeSessionEnergyOrFail(): Result<Int> {
+        val now = System.currentTimeMillis()
+        var blockedMillis = 0L
+        var remainingAfter = DiamondEconomy.MAX_SESSION_ENERGY
+
+        context.settingsDataStore.edit { prefs ->
+            syncOwnerPrefsIfMatched(prefs)
+            val isOwner = (prefs[keyOwnerBypass] == true) ||
+                prefs[keyUserAccountId].equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
+            if (isOwner) {
+                remainingAfter = DiamondEconomy.MAX_SESSION_ENERGY
+                return@edit
+            }
+
+            val cooldownUntil = prefs[keyEnergyCooldownUntil] ?: 0L
+            var currentEnergy = prefs[keySessionEnergy] ?: DiamondEconomy.MAX_SESSION_ENERGY
+
+            if (cooldownUntil in 1L..now) {
+                // Cooldown finished -> refill energy automatically
+                currentEnergy = DiamondEconomy.MAX_SESSION_ENERGY
+                prefs[keyEnergyCooldownUntil] = 0L
+                prefs[keySessionEnergy] = currentEnergy
+            } else if (cooldownUntil > now && currentEnergy <= 0) {
+                blockedMillis = cooldownUntil - now
+                return@edit
+            }
+
+            if (currentEnergy <= 0) {
+                val until = now + DiamondEconomy.ENERGY_COOLDOWN_MILLIS
+                prefs[keyEnergyCooldownUntil] = until
+                prefs[keySessionEnergy] = 0
+                blockedMillis = until - now
+                return@edit
+            }
+
+            val next = (currentEnergy - 1).coerceAtLeast(0)
+            prefs[keySessionEnergy] = next
+            remainingAfter = next
+            if (next == 0) {
+                prefs[keyEnergyCooldownUntil] = now + DiamondEconomy.ENERGY_COOLDOWN_MILLIS
+            }
+        }
+
+        return if (blockedMillis > 0L) {
+            Result.failure(SessionEnergyCooldownException(blockedMillis))
+        } else {
+            Result.success(remainingAfter)
+        }
+    }
+
+    suspend fun skipEnergyCooldownWithDiamonds(): Result<Int> {
+        var insufficientBalance = false
+        var currentBalance = 0
+        var finalBalance = 0
+
+        context.settingsDataStore.edit { prefs ->
+            syncOwnerPrefsIfMatched(prefs)
+            val isOwner = (prefs[keyOwnerBypass] == true) ||
+                prefs[keyUserAccountId].equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
+            if (isOwner) {
+                prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
+                prefs[keyEnergyCooldownUntil] = 0L
+                finalBalance = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
+                return@edit
+            }
+
+            currentBalance = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
+            if (currentBalance < DiamondEconomy.COST_SKIP_COOLDOWN) {
+                insufficientBalance = true
+            } else {
+                finalBalance = currentBalance - DiamondEconomy.COST_SKIP_COOLDOWN
+                prefs[keyDiamondBalance] = finalBalance
+                prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
+                prefs[keyEnergyCooldownUntil] = 0L
+            }
+        }
+
+        return if (insufficientBalance) {
+            Result.failure(
+                IllegalStateException(
+                    "Diamond tidak cukup untuk Lewati jeda energi (butuh ${DiamondEconomy.COST_SKIP_COOLDOWN} Diamond, saldo kamu $currentBalance Diamond)."
+                )
+            )
+        } else {
+            Result.success(finalBalance)
         }
     }
 
@@ -474,6 +701,7 @@ class SettingsDataStore(private val context: Context) {
                 prefs[keyDailyLoginClaimed] = true
                 val cur = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
                 prefs[keyDiamondBalance] = cur + DiamondEconomy.REWARD_DAILY_LOGIN
+                syncOwnerPrefsIfMatched(prefs)
             }
         }
         return if (alreadyClaimed) {
@@ -498,6 +726,7 @@ class SettingsDataStore(private val context: Context) {
                     prefs[keyDailyChatClaimed] = true
                     val cur = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
                     prefs[keyDiamondBalance] = cur + DiamondEconomy.REWARD_DAILY_CHAT_15
+                    syncOwnerPrefsIfMatched(prefs)
                 }
             }
         }
@@ -522,6 +751,7 @@ class SettingsDataStore(private val context: Context) {
                     prefs[keyDailyExportClaimed] = true
                     val cur = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
                     prefs[keyDiamondBalance] = cur + DiamondEconomy.REWARD_DAILY_EXPORT
+                    syncOwnerPrefsIfMatched(prefs)
                 }
             }
         }
@@ -532,16 +762,26 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
-    suspend fun redeemDiamondCode(rawCode: String): Result<Int> {
+    suspend fun redeemDiamondCode(rawCode: String): Result<DiamondEconomy.RedeemOutcome> {
         val normalized = rawCode.trim().uppercase(Locale.US)
         if (normalized.isEmpty()) {
             return Result.failure(IllegalArgumentException("Masukkan kode redeem terlebih dahulu."))
         }
 
-        val reward = DiamondEconomy.REDEEM_CODES[normalized]
-            ?: return Result.failure(IllegalArgumentException("Kode redeem tidak valid atau sudah kedaluwarsa."))
+        val entry = DiamondEconomy.PERIOD_REDEEM_CODES[normalized]
+            ?: return Result.failure(IllegalArgumentException("Kode redeem \"$normalized\" tidak ditemukan atau tidak valid."))
+
+        val now = System.currentTimeMillis()
+        if (entry.periodId != DiamondEconomy.ACTIVE_REDEEM_PERIOD || now > entry.expiresAtMillis) {
+            return Result.failure(
+                IllegalStateException(
+                    "Kode redeem \"$normalized\" (periode ${entry.periodId}) sudah kedaluwarsa dan tidak berlaku pada periode aktif ${DiamondEconomy.ACTIVE_REDEEM_PERIOD}."
+                )
+            )
+        }
 
         var alreadyUsed = false
+        var updatedBalance = 0
         context.settingsDataStore.edit { prefs ->
             val used = prefs[keyRedeemedCodes].orEmpty()
             if (normalized in used) {
@@ -549,14 +789,25 @@ class SettingsDataStore(private val context: Context) {
             } else {
                 prefs[keyRedeemedCodes] = used + normalized
                 val cur = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
-                prefs[keyDiamondBalance] = cur + reward
+                updatedBalance = cur + entry.reward
+                prefs[keyDiamondBalance] = updatedBalance
+                syncOwnerPrefsIfMatched(prefs)
+                if (prefs[keyOwnerBypass] == true) {
+                    updatedBalance = DiamondEconomy.OWNER_DEVELOPER_DIAMONDS
+                }
             }
         }
 
         return if (alreadyUsed) {
             Result.failure(IllegalStateException("Kode \"$normalized\" sudah pernah dipakai sebelumnya."))
         } else {
-            Result.success(reward)
+            Result.success(
+                DiamondEconomy.RedeemOutcome.DiamondsAdded(
+                    code = normalized,
+                    reward = entry.reward,
+                    newBalance = updatedBalance
+                )
+            )
         }
     }
 }
