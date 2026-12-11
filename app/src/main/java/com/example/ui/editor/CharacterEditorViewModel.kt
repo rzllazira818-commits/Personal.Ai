@@ -207,6 +207,50 @@ class CharacterEditorViewModel(
         }
     }
 
+    fun isAbsoluteLoyal(prompt: String): Boolean {
+        val lower = prompt.lowercase()
+        val absoluteMarkers = listOf(
+            "setia mutlak",
+            "cinta mati",
+            "tidak akan pernah selingkuh",
+            "tak akan pernah selingkuh",
+            "anti selingkuh",
+            "loyalitas mutlak",
+            "hanya mencintai",
+            "setia selamanya",
+            "tidak mungkin selingkuh",
+            "setia 100%",
+            "sangat setia"
+        )
+        return absoluteMarkers.any { lower.contains(it) }
+    }
+
+    fun setLoyaltyStatus(absolute: Boolean) {
+        _uiState.update { state ->
+            var prompt = state.systemPrompt.trim()
+            val absoluteMarkers = listOf(
+                "setia mutlak",
+                "cinta mati",
+                "tidak akan pernah selingkuh",
+                "tak akan pernah selingkuh",
+                "anti selingkuh",
+                "loyalitas mutlak",
+                "hanya mencintai",
+                "setia selamanya",
+                "tidak mungkin selingkuh",
+                "setia 100%",
+                "sangat setia"
+            )
+            for (m in absoluteMarkers) {
+                prompt = prompt.replace(Regex("(?i)\\b$m\\b"), "").trim()
+            }
+            if (absolute) {
+                prompt = if (prompt.isEmpty()) "Setia mutlak kepada pengguna." else "$prompt. Setia mutlak."
+            }
+            state.copy(systemPrompt = prompt)
+        }
+    }
+
     fun onAvatarPicked(uri: Uri) {
         viewModelScope.launch {
             _uiState.update { it.copy(isPickingAvatar = true) }

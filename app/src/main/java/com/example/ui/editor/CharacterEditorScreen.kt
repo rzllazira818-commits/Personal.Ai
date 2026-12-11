@@ -443,6 +443,68 @@ fun CharacterEditorScreen(
                     }
                 }
 
+                // Character Loyalty Status Card
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Status Kesetiaan Karakter (HP Pribadi)",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                        }
+                        Text(
+                            text = "Pilih apakah karakter ini setia mutlak atau netral (bisa memicu drama/pihak ketiga di HP jika kesetiaan < 50%).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            val isAbsolute = viewModel.isAbsoluteLoyal(uiState.systemPrompt)
+                            FilterChip(
+                                selected = isAbsolute,
+                                onClick = { viewModel.setLoyaltyStatus(true) },
+                                label = { Text("Setia Mutlak") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("loyalty_absolute_chip")
+                            )
+                            FilterChip(
+                                selected = !isAbsolute,
+                                onClick = { viewModel.setLoyaltyStatus(false) },
+                                label = { Text("Netral / Dinamis") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("loyalty_neutral_chip")
+                            )
+                        }
+                    }
+                }
+
                 // System Prompt Input
                 OutlinedTextField(
                     value = uiState.systemPrompt,
