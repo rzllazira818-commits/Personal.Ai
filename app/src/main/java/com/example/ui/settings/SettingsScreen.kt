@@ -886,7 +886,11 @@ fun SettingsScreen(
 
     if (showOwnerPinDialog) {
         AlertDialog(
-            onDismissRequest = { showOwnerPinDialog = false },
+            onDismissRequest = {
+                ownerPinInput = ""
+                ownerPinError = null
+                showOwnerPinDialog = false
+            },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = {
                 Icon(
@@ -897,12 +901,12 @@ fun SettingsScreen(
                 )
             },
             title = {
-                Text("Jalur Pintas Owner / Developer", style = MaterialTheme.typography.titleLarge)
+                Text("Verifikasi Developer", style = MaterialTheme.typography.titleLarge)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Masukkan PIN rahasia untuk mengaktifkan status Owner/Developer permanen, membuka Mode Dewasa (18+) tanpa verifikasi tambahan, dan mengatur saldo Diamond ke 999.999.",
+                        text = "Masukkan kredensial verifikasi pengelola untuk mengaktifkan mode akses penuh.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -912,13 +916,13 @@ fun SettingsScreen(
                             ownerPinInput = it
                             ownerPinError = null
                         },
-                        label = { Text("PIN Owner") },
-                        placeholder = { Text("••••") },
+                        label = { Text("Kredensial / PIN") },
+                        placeholder = { Text("Masukkan kredensial") },
                         singleLine = true,
                         isError = ownerPinError != null,
                         supportingText = ownerPinError?.let { err -> { Text(err) } },
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -930,18 +934,26 @@ fun SettingsScreen(
                 Button(
                     onClick = {
                         if (viewModel.verifyOwnerPin(ownerPinInput)) {
+                            ownerPinInput = ""
+                            ownerPinError = null
                             showOwnerPinDialog = false
                         } else {
-                            ownerPinError = "PIN salah. Coba lagi."
+                            ownerPinError = "Kredensial tidak cocok."
                         }
                     },
                     modifier = Modifier.testTag("settings_owner_pin_confirm")
                 ) {
-                    Text("Aktifkan Owner")
+                    Text("Verifikasi")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showOwnerPinDialog = false }) {
+                TextButton(
+                    onClick = {
+                        ownerPinInput = ""
+                        ownerPinError = null
+                        showOwnerPinDialog = false
+                    }
+                ) {
                     Text("Batal")
                 }
             }

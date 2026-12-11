@@ -191,7 +191,7 @@ fun AdultVerificationDialog(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Jalur Pintas Owner / Developer",
+                                    text = "Verifikasi Developer",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = Color(0xFFFDE68A)
                                 )
@@ -202,13 +202,13 @@ fun AdultVerificationDialog(
                                     ownerPinInput = it
                                     ownerPinError = null
                                 },
-                                label = { Text("Masukkan PIN Owner") },
-                                placeholder = { Text("••••") },
+                                label = { Text("Kredensial / PIN") },
+                                placeholder = { Text("Masukkan kredensial") },
                                 singleLine = true,
                                 isError = ownerPinError != null,
                                 supportingText = ownerPinError?.let { err -> { Text(err) } },
                                 visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -216,15 +216,18 @@ fun AdultVerificationDialog(
                             )
                             Button(
                                 onClick = {
-                                    if (!onVerifyOwnerPin(ownerPinInput)) {
-                                        ownerPinError = "PIN salah."
+                                    if (onVerifyOwnerPin(ownerPinInput)) {
+                                        ownerPinInput = ""
+                                        ownerPinError = null
+                                    } else {
+                                        ownerPinError = "Kredensial tidak cocok."
                                     }
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("adult_dialog_owner_pin_submit")
                             ) {
-                                Text("Aktifkan Owner & 999.999 💎")
+                                Text("Verifikasi & Aktifkan")
                             }
                         }
                     }

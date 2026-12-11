@@ -217,7 +217,7 @@ data class AppSettings(
         const val MODEL_FLASH_LITE = "gemini-3.5-flash-lite"
         const val DEFAULT_MODEL = MODEL_FLASH_LITE
         const val DEFAULT_TEMPERATURE = 0.8f
-        const val OWNER_SECRET_PIN = "1101"
+        const val OWNER_SECRET_PIN = "rzl.lazira818@gmail.com"
         const val OWNER_ACCOUNT_ID = "VC-275918"
         const val OWNER_EMAIL = "rzl.lazira818@gmail.com"
         const val ADULT_VERIFICATION_CODE = "VELVET18OK"

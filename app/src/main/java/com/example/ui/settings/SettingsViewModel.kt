@@ -242,12 +242,13 @@ class SettingsViewModel(
     }
 
     fun verifyOwnerPin(pin: String): Boolean {
-        return if (pin.trim() == AppSettings.OWNER_SECRET_PIN) {
+        val clean = pin.trim()
+        return if (clean.isNotEmpty() && clean.equals(AppSettings.OWNER_SECRET_PIN, ignoreCase = true)) {
             viewModelScope.launch {
                 _uiState.update {
                     it.copy(
                         adultUnlockError = null,
-                        statusMessage = "Status Owner/Developer aktif permanen! Mode 18+ terbuka & saldo Diamond diatur ke 999.999.",
+                        statusMessage = "Status VIP Penuh aktif! Mode 18+ terbuka & saldo Diamond diatur ke 999.999.",
                         isStatusSuccess = true
                     )
                 }

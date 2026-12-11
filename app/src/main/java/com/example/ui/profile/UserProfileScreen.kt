@@ -245,11 +245,6 @@ fun UserProfileScreen(
                         viewModel.notifyMessage("ID akun ${uiState.userAccountId} disalin.")
                     },
                     onSignInGoogle = { viewModel.signInWithGoogle(context) },
-                    onOpenLocalOwner = {
-                        ownerPinInput = ""
-                        ownerPinError = null
-                        viewModel.openLocalOwnerAuthDialog()
-                    },
                     onSignOutGoogle = { viewModel.signOutGoogle(context) }
                 )
 
@@ -472,13 +467,13 @@ fun UserProfileScreen(
         )
     }
 
-    if (showOwnerPinDialog || uiState.showLocalOwnerAuthDialog) {
-        val dismissOwnerModal = {
-            showOwnerPinDialog = false
-            viewModel.dismissLocalOwnerAuthDialog()
-        }
+    if (showOwnerPinDialog) {
         AlertDialog(
-            onDismissRequest = dismissOwnerModal,
+            onDismissRequest = {
+                ownerPinInput = ""
+                ownerPinError = null
+                showOwnerPinDialog = false
+            },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = {
                 Icon(
@@ -489,12 +484,12 @@ fun UserProfileScreen(
                 )
             },
             title = {
-                Text("Akses Owner Lokal", style = MaterialTheme.typography.titleLarge)
+                Text("Verifikasi Developer", style = MaterialTheme.typography.titleLarge)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Masukkan PIN Owner untuk mengaktifkan status Owner secara lokal tanpa perlu konfigurasi Google Client ID atau Firebase: saldo 999.999 Diamond, Mode 18+ terbuka, seluruh slot & fitur memori terbuka tanpa hambatan, dan bebas jeda energi.",
+                        text = "Masukkan kredensial verifikasi pengelola untuk mengaktifkan mode akses penuh.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -504,13 +499,13 @@ fun UserProfileScreen(
                             ownerPinInput = it
                             ownerPinError = null
                         },
-                        label = { Text("PIN Owner") },
-                        placeholder = { Text("••••") },
+                        label = { Text("Kredensial / PIN") },
+                        placeholder = { Text("Masukkan kredensial") },
                         singleLine = true,
                         isError = ownerPinError != null,
                         supportingText = ownerPinError?.let { err -> { Text(err) } },
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -522,27 +517,37 @@ fun UserProfileScreen(
                 Button(
                     onClick = {
                         if (viewModel.verifyOwnerPin(ownerPinInput)) {
-                            dismissOwnerModal()
+                            ownerPinInput = ""
+                            ownerPinError = null
+                            showOwnerPinDialog = false
                         } else {
-                            ownerPinError = "PIN Owner tidak cocok."
+                            ownerPinError = "Kredensial tidak cocok."
                         }
                     },
                     modifier = Modifier.testTag("profile_owner_pin_confirm")
                 ) {
-                    Text("Aktifkan Owner")
+                    Text("Verifikasi")
                 }
             },
             dismissButton = {
                 Row {
                     TextButton(
                         onClick = {
-                            dismissOwnerModal()
+                            ownerPinInput = ""
+                            ownerPinError = null
+                            showOwnerPinDialog = false
                             showEditProfileDialog = true
                         }
                     ) {
                         Text("Edit Profil")
                     }
-                    TextButton(onClick = dismissOwnerModal) {
+                    TextButton(
+                        onClick = {
+                            ownerPinInput = ""
+                            ownerPinError = null
+                            showOwnerPinDialog = false
+                        }
+                    ) {
                         Text("Batal")
                     }
                 }
@@ -557,7 +562,6 @@ private fun UserProfileHeaderCard(
     onEditClick: () -> Unit,
     onCopyId: () -> Unit,
     onSignInGoogle: () -> Unit,
-    onOpenLocalOwner: () -> Unit,
     onSignOutGoogle: () -> Unit
 ) {
     val context = LocalContext.current
@@ -726,8 +730,8 @@ private fun UserProfileHeaderCard(
                         Text(
                             text = when {
                                 uiState.isGoogleSignedIn && !uiState.googleEmail.isNullOrBlank() -> uiState.googleEmail
-                                uiState.isOwnerBypass -> "Owner Lokal Aktif (${uiState.userAccountId})"
-                                else -> "Akun Tamu Lokal"
+                                uiState.isOwnerBypass -> "Akun Terverifikasi (${uiState.userAccountId})"
+                                else -> "Belum login akun Google"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = if (uiState.isGoogleSignedIn || uiState.isOwnerBypass) {
@@ -764,7 +768,7 @@ private fun UserProfileHeaderCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Akun Google & Identitas Aktif / Akses Owner Lokal
+            // Akun Google & Identitas Aktif
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -796,8 +800,8 @@ private fun UserProfileHeaderCard(
                             Text(
                                 text = when {
                                     uiState.isGoogleSignedIn -> "Akun Google Terhubung"
-                                    uiState.isOwnerBypass -> "Akses Owner Lokal Aktif"
-                                    else -> "Akun & Akses Lokal"
+                                    uiState.isOwnerBypass -> "Status VIP Aktif"
+                                    else -> "Akun Google"
                                 },
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface
@@ -807,7 +811,7 @@ private fun UserProfileHeaderCard(
                                     uiState.isGoogleSignedIn && !uiState.googleEmail.isNullOrBlank() ->
                                         "${uiState.googleEmail} • ID ${uiState.userAccountId}"
                                     uiState.isOwnerBypass ->
-                                        "Owner VIP Lokal • ID ${uiState.userAccountId}"
+                                        "VIP Penuh • ID ${uiState.userAccountId}"
                                     else ->
                                         "Mode Tamu • ID ${uiState.userAccountId}"
                                 },
@@ -847,83 +851,48 @@ private fun UserProfileHeaderCard(
                     }
 
                     if (!uiState.isGoogleSignedIn && !uiState.isOwnerBypass) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Button(
+                            onClick = onSignInGoogle,
+                            enabled = !uiState.isSigningInGoogle,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color(0xFF1F2937)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("google_sign_in_button")
                         ) {
-                            Button(
-                                onClick = onSignInGoogle,
-                                enabled = !uiState.isSigningInGoogle,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color.White,
-                                    contentColor = Color(0xFF1F2937)
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("google_sign_in_button")
-                            ) {
-                                if (uiState.isSigningInGoogle) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = Color(0xFF1F2937)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
+                            if (uiState.isSigningInGoogle) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color(0xFF1F2937)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Menghubungkan akun Google…",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF4285F4)),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Text(
-                                        text = "Menghubungkan…",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        maxLines = 1
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF4285F4)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "G",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = Color.White
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Masuk Google",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        maxLines = 1
+                                        text = "G",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = Color.White
                                     )
                                 }
-                            }
-
-                            FilledTonalButton(
-                                onClick = onOpenLocalOwner,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = Color(0x2EFBBF24),
-                                    contentColor = Color(0xFFFDE68A)
-                                ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("profile_local_owner_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.WorkspacePremium,
-                                    contentDescription = null,
-                                    tint = Color(0xFFFBBF24),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "Akses Owner",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    maxLines = 1
+                                    text = "Masuk dengan Google",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                                 )
                             }
                         }
@@ -939,7 +908,7 @@ private fun UserProfileHeaderCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Akses Owner VIP • 999.999 💎 • Mode 18+ • Memori & Energi Tanpa Batas",
+                        text = "VIP Penuh • 999.999 💎 • Mode 18+ • Memori & Energi Tanpa Batas",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = Color(0xFFFDE68A),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)

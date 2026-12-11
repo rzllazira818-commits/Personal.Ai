@@ -626,10 +626,14 @@ fun HomeScreen(
         )
     }
 
-    // Secret Owner PIN Dialog (5x tap on VelvetChat title)
+    // Secret Developer Verification Dialog (5x tap on VelvetChat title)
     if (showOwnerPinDialog) {
         AlertDialog(
-            onDismissRequest = { showOwnerPinDialog = false },
+            onDismissRequest = {
+                ownerPinInput = ""
+                ownerPinError = null
+                showOwnerPinDialog = false
+            },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = {
                 Icon(
@@ -640,12 +644,12 @@ fun HomeScreen(
                 )
             },
             title = {
-                Text("Jalur Pintas Owner / Developer", style = MaterialTheme.typography.titleLarge)
+                Text("Verifikasi Developer", style = MaterialTheme.typography.titleLarge)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Masukkan PIN rahasia untuk mengaktifkan status Owner/Developer permanen, membuka Mode Dewasa (18+) tanpa verifikasi tambahan, dan mengatur saldo Diamond ke 999.999.",
+                        text = "Masukkan kredensial verifikasi pengelola untuk mengaktifkan mode akses penuh.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -655,13 +659,13 @@ fun HomeScreen(
                             ownerPinInput = it
                             ownerPinError = null
                         },
-                        label = { Text("PIN Owner") },
-                        placeholder = { Text("••••") },
+                        label = { Text("Kredensial / PIN") },
+                        placeholder = { Text("Masukkan kredensial") },
                         singleLine = true,
                         isError = ownerPinError != null,
                         supportingText = ownerPinError?.let { err -> { Text(err) } },
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -673,17 +677,27 @@ fun HomeScreen(
                 Button(
                     onClick = {
                         val ok = viewModel.verifyOwnerPin(ownerPinInput)
-                        if (!ok) {
-                            ownerPinError = "PIN salah. Coba lagi."
+                        if (ok) {
+                            ownerPinInput = ""
+                            ownerPinError = null
+                            showOwnerPinDialog = false
+                        } else {
+                            ownerPinError = "Kredensial tidak cocok."
                         }
                     },
                     modifier = Modifier.testTag("owner_pin_confirm_button")
                 ) {
-                    Text("Aktifkan Owner")
+                    Text("Verifikasi")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showOwnerPinDialog = false }) {
+                TextButton(
+                    onClick = {
+                        ownerPinInput = ""
+                        ownerPinError = null
+                        showOwnerPinDialog = false
+                    }
+                ) {
                     Text("Batal")
                 }
             }

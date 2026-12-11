@@ -59,7 +59,6 @@ data class UserProfileUiState(
     val googlePhotoUrl: String? = null,
     val isGoogleSignedIn: Boolean = false,
     val isSigningInGoogle: Boolean = false,
-    val showLocalOwnerAuthDialog: Boolean = false,
     val isCheckingIdPhoto: Boolean = false,
     val adultVerifyError: String? = null,
     val characters: List<CharacterSummary> = emptyList(),
@@ -77,8 +76,7 @@ private data class ProfileControlsState(
     val isCheckingIdPhoto: Boolean,
     val adultVerifyError: String?,
     val isSavingProfile: Boolean,
-    val isSigningInGoogle: Boolean,
-    val showLocalOwnerAuthDialog: Boolean
+    val isSigningInGoogle: Boolean
 )
 
 class UserProfileViewModel(
@@ -89,7 +87,6 @@ class UserProfileViewModel(
     private val adultVerifyErrorFlow = MutableStateFlow<String?>(null)
     private val isSavingProfileFlow = MutableStateFlow(false)
     private val isSigningInGoogleFlow = MutableStateFlow(false)
-    private val showLocalOwnerAuthDialogFlow = MutableStateFlow(false)
 
     private val _snackbarEvents = MutableSharedFlow<String>()
     val snackbarEvents = _snackbarEvents.asSharedFlow()
@@ -106,15 +103,13 @@ class UserProfileViewModel(
         isCheckingIdPhotoFlow,
         adultVerifyErrorFlow,
         isSavingProfileFlow,
-        isSigningInGoogleFlow,
-        showLocalOwnerAuthDialogFlow
-    ) { checkingId, verifyErr, saving, signingInGoogle, showLocalOwner ->
+        isSigningInGoogleFlow
+    ) { checkingId, verifyErr, saving, signingInGoogle ->
         ProfileControlsState(
             isCheckingIdPhoto = checkingId,
             adultVerifyError = verifyErr,
             isSavingProfile = saving,
-            isSigningInGoogle = signingInGoogle,
-            showLocalOwnerAuthDialog = showLocalOwner
+            isSigningInGoogle = signingInGoogle
         )
     }
 
@@ -193,7 +188,6 @@ class UserProfileViewModel(
             googlePhotoUrl = settings.googlePhotoUrl,
             isGoogleSignedIn = settings.isGoogleSignedIn,
             isSigningInGoogle = controls.isSigningInGoogle,
-            showLocalOwnerAuthDialog = controls.showLocalOwnerAuthDialog,
             isCheckingIdPhoto = controls.isCheckingIdPhoto,
             adultVerifyError = controls.adultVerifyError,
             characters = summaries,
@@ -334,12 +328,12 @@ class UserProfileViewModel(
     }
 
     fun verifyOwnerPin(pin: String): Boolean {
-        return if (pin.trim() == AppSettings.OWNER_SECRET_PIN) {
-            showLocalOwnerAuthDialogFlow.value = false
+        val clean = pin.trim()
+        return if (clean.isNotEmpty() && clean.equals(AppSettings.OWNER_SECRET_PIN, ignoreCase = true)) {
             viewModelScope.launch {
                 adultVerifyErrorFlow.value = null
                 repository.activateOwnerVipPermanent()
-                _snackbarEvents.emit("Status Owner aktif! 999.999 Diamond, Mode 18+, Memori & Energi Tanpa Batas telah dibuka.")
+                _snackbarEvents.emit("Status VIP Penuh aktif! 999.999 Diamond, Mode 18+, Memori & Energi Tanpa Batas telah dibuka.")
             }
             true
         } else {
@@ -356,18 +350,12 @@ class UserProfileViewModel(
         }
     }
 
-    fun openLocalOwnerAuthDialog() {
-        showLocalOwnerAuthDialogFlow.value = true
-    }
-
-    fun dismissLocalOwnerAuthDialog() {
-        showLocalOwnerAuthDialogFlow.value = false
-    }
-
     fun signInWithGoogle(context: Context) {
         if (isSigningInGoogleFlow.value) return
         if (!GoogleSignInHelper.isWebClientIdConfigured(context)) {
-            showLocalOwnerAuthDialogFlow.value = true
+            viewModelScope.launch {
+                _snackbarEvents.emit("Login Google belum tersedia pada perangkat/build ini.")
+            }
             return
         }
         isSigningInGoogleFlow.value = true
@@ -384,7 +372,7 @@ class UserProfileViewModel(
                     isSigningInGoogleFlow.value = false
                     if (isOwner) {
                         _snackbarEvents.emit(
-                            "Selamat datang Owner (${account.email})! Status VIP, 999.999 Diamond, Mode 18+, Memori & Energi Tanpa Batas aktif."
+                            "Selamat datang (${account.email})! Status VIP, 999.999 Diamond, Mode 18+, Memori & Energi Tanpa Batas aktif."
                         )
                     } else {
                         _snackbarEvents.emit("Berhasil masuk dengan Google: ${account.email}")
@@ -394,7 +382,7 @@ class UserProfileViewModel(
                     isSigningInGoogleFlow.value = false
                     when (err) {
                         is GoogleSignInConfigException -> {
-                            showLocalOwnerAuthDialogFlow.value = true
+                            _snackbarEvents.emit("Login Google belum tersedia pada perangkat/build ini.")
                         }
                         is GoogleSignInCancelledException -> {
                             _snackbarEvents.emit("Login Google dibatalkan.")

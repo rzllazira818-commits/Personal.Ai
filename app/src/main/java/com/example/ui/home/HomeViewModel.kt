@@ -149,13 +149,14 @@ class HomeViewModel(
     }
 
     fun verifyOwnerPin(pin: String): Boolean {
-        return if (pin.trim() == AppSettings.OWNER_SECRET_PIN) {
+        val clean = pin.trim()
+        return if (clean.isNotEmpty() && clean.equals(AppSettings.OWNER_SECRET_PIN, ignoreCase = true)) {
             viewModelScope.launch {
                 adultVerifyErrorFlow.value = null
                 repository.activateOwnerVipPermanent()
                 _events.emit(HomeEvent.OwnerVipActivated)
                 _events.emit(
-                    HomeEvent.ShowMessage("Status Owner/Developer aktif permanen! Mode 18+ terbuka & saldo Diamond diatur ke 999.999.")
+                    HomeEvent.ShowMessage("Status VIP Penuh aktif! Mode 18+ terbuka & saldo Diamond diatur ke 999.999.")
                 )
             }
             true
