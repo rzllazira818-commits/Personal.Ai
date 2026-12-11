@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.GiftCodeEntity
 import com.example.data.preferences.DiamondEconomy
+import com.example.data.remote.ServerHistoryEntry
 import com.example.data.repository.PersonaRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -19,6 +21,8 @@ data class DiamondShopUiState(
     val diamondBalance: Int = 0,
     val userAccountId: String = "",
     val isOwnerAccount: Boolean = false,
+    val isBackendSynced: Boolean = false,
+    val isSyncingServer: Boolean = false,
     val dailyLoginClaimed: Boolean = false,
     val dailyChatCount: Int = 0,
     val dailyChatClaimed: Boolean = false,
@@ -32,7 +36,9 @@ data class DiamondShopUiState(
     val isVipUnlocked: Boolean = false,
     val selectedGiftNominal: Int = 25,
     val isCreatingGift: Boolean = false,
-    val giftCodes: List<GiftCodeEntity> = emptyList()
+    val giftCodes: List<GiftCodeEntity> = emptyList(),
+    val ownedServerItems: Set<String> = emptySet(),
+    val serverHistory: List<ServerHistoryEntry> = emptyList()
 ) {
     val chatTarget: Int get() = DiamondEconomy.DAILY_CHAT_TARGET
 }
@@ -46,6 +52,7 @@ class DiamondShopViewModel(
     private val redeemFeedbackFlow = MutableStateFlow<Pair<String, Boolean>?>(null)
     private val selectedGiftNominalFlow = MutableStateFlow(25)
     private val isCreatingGiftFlow = MutableStateFlow(false)
+    private val isSyncingServerFlow = MutableStateFlow(false)
 
     private val _snackbarEvents = MutableSharedFlow<String>()
     val snackbarEvents = _snackbarEvents.asSharedFlow()
@@ -53,15 +60,20 @@ class DiamondShopViewModel(
     init {
         viewModelScope.launch {
             repository.syncOwnerByAccountIdIfMatched()
+            val settings = repository.settingsFlow.first()
+            if (settings.isBackendSynced) {
+                repository.refreshAccountStateFromServer()
+            }
         }
     }
 
     private val giftControlsFlow = combine(
         selectedGiftNominalFlow,
         isCreatingGiftFlow,
-        repository.observeGiftCodes()
-    ) { nominal, creating, codes ->
-        Triple(nominal, creating, codes)
+        repository.observeGiftCodes(),
+        isSyncingServerFlow
+    ) { nominal, creating, codes, syncing ->
+        arrayOf<Any>(nominal, creating, codes, syncing)
     }
 
     val uiState: StateFlow<DiamondShopUiState> = combine(
@@ -70,11 +82,14 @@ class DiamondShopViewModel(
         isRedeemingFlow,
         redeemFeedbackFlow,
         giftControlsFlow
-    ) { settings, redeemInput, isRedeeming, feedback, giftControls ->
+    ) { settings, redeemInput, isRedeeming, feedback, giftArr ->
+        @Suppress("UNCHECKED_CAST")
         DiamondShopUiState(
             diamondBalance = settings.diamondBalance,
             userAccountId = settings.userAccountId,
             isOwnerAccount = settings.isOwnerAccount,
+            isBackendSynced = settings.isBackendSynced,
+            isSyncingServer = giftArr[3] as Boolean,
             dailyLoginClaimed = settings.dailyLoginClaimedToday,
             dailyChatCount = settings.dailyChatCountToday,
             dailyChatClaimed = settings.dailyChatClaimedToday,
@@ -86,15 +101,34 @@ class DiamondShopViewModel(
             isRedeemSuccess = feedback?.second ?: false,
             adultModePurchased = settings.adultModePurchased,
             isVipUnlocked = settings.isVipUnlocked,
-            selectedGiftNominal = giftControls.first,
-            isCreatingGift = giftControls.second,
-            giftCodes = giftControls.third
+            selectedGiftNominal = giftArr[0] as Int,
+            isCreatingGift = giftArr[1] as Boolean,
+            giftCodes = giftArr[2] as List<GiftCodeEntity>,
+            ownedServerItems = settings.ownedServerItems,
+            serverHistory = settings.serverHistory
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = DiamondShopUiState()
     )
+
+    fun syncServerState() {
+        if (isSyncingServerFlow.value) return
+        isSyncingServerFlow.value = true
+        viewModelScope.launch {
+            val res = repository.refreshAccountStateFromServer()
+            isSyncingServerFlow.value = false
+            res.fold(
+                onSuccess = {
+                    _snackbarEvents.emit("Saldo Diamond, item & riwayat berhasil diperbarui dari server.")
+                },
+                onFailure = { err ->
+                    _snackbarEvents.emit(err.message ?: "Gagal menyinkronkan data toko.")
+                }
+            )
+        }
+    }
 
     fun onRedeemInputChange(value: String) {
         redeemInputFlow.value = value

@@ -27,7 +27,8 @@ data class GoogleAccountProfile(
     val uid: String,
     val email: String,
     val displayName: String?,
-    val photoUrl: String?
+    val photoUrl: String?,
+    val idToken: String
 )
 
 class GoogleSignInConfigException(message: String) : IllegalStateException(message)
@@ -181,7 +182,8 @@ object GoogleSignInHelper {
                 uid = sub,
                 email = email,
                 displayName = displayName,
-                photoUrl = photoUrl
+                photoUrl = photoUrl,
+                idToken = googleCred.idToken
             )
         )
     }

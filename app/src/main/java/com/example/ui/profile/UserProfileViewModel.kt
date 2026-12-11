@@ -9,7 +9,6 @@ import com.example.auth.GoogleSignInCancelledException
 import com.example.auth.GoogleSignInConfigException
 import com.example.auth.GoogleSignInHelper
 import com.example.data.preferences.AppSettings
-import com.example.data.preferences.DiamondEconomy
 import com.example.data.repository.CharacterSummary
 import com.example.data.repository.PersonaRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -18,6 +17,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -58,7 +58,15 @@ data class UserProfileUiState(
     val googleEmail: String? = null,
     val googlePhotoUrl: String? = null,
     val isGoogleSignedIn: Boolean = false,
+    val isAccountSignedIn: Boolean = false,
+    val isBackendSynced: Boolean = false,
+    val authProvider: String = "local",
+    val accountUsername: String? = null,
+    val accountEmail: String? = null,
     val isSigningInGoogle: Boolean = false,
+    val isAuthLoading: Boolean = false,
+    val isSyncingServer: Boolean = false,
+    val authErrorMessage: String? = null,
     val isCheckingIdPhoto: Boolean = false,
     val adultVerifyError: String? = null,
     val characters: List<CharacterSummary> = emptyList(),
@@ -76,7 +84,10 @@ private data class ProfileControlsState(
     val isCheckingIdPhoto: Boolean,
     val adultVerifyError: String?,
     val isSavingProfile: Boolean,
-    val isSigningInGoogle: Boolean
+    val isSigningInGoogle: Boolean,
+    val isAuthLoading: Boolean,
+    val isSyncingServer: Boolean,
+    val authErrorMessage: String?
 )
 
 class UserProfileViewModel(
@@ -87,6 +98,9 @@ class UserProfileViewModel(
     private val adultVerifyErrorFlow = MutableStateFlow<String?>(null)
     private val isSavingProfileFlow = MutableStateFlow(false)
     private val isSigningInGoogleFlow = MutableStateFlow(false)
+    private val isAuthLoadingFlow = MutableStateFlow(false)
+    private val isSyncingServerFlow = MutableStateFlow(false)
+    private val authErrorMessageFlow = MutableStateFlow<String?>(null)
 
     private val _snackbarEvents = MutableSharedFlow<String>()
     val snackbarEvents = _snackbarEvents.asSharedFlow()
@@ -96,20 +110,36 @@ class UserProfileViewModel(
             repository.ensureUserAccountId()
             repository.syncOwnerByAccountIdIfMatched()
             repository.expireAdultModeIfNeeded()
+            val current = repository.settingsFlow.first()
+            if (current.isBackendSynced) {
+                repository.refreshAccountStateFromServer()
+            }
         }
+    }
+
+    private val authStatusFlow = combine(
+        isSigningInGoogleFlow,
+        isAuthLoadingFlow,
+        isSyncingServerFlow,
+        authErrorMessageFlow
+    ) { signingInGoogle, authLoading, syncingServer, authErr ->
+        arrayOf<Any?>(signingInGoogle, authLoading, syncingServer, authErr)
     }
 
     private val profileControlsFlow = combine(
         isCheckingIdPhotoFlow,
         adultVerifyErrorFlow,
         isSavingProfileFlow,
-        isSigningInGoogleFlow
-    ) { checkingId, verifyErr, saving, signingInGoogle ->
+        authStatusFlow
+    ) { checkingId, verifyErr, saving, authArr ->
         ProfileControlsState(
             isCheckingIdPhoto = checkingId,
             adultVerifyError = verifyErr,
             isSavingProfile = saving,
-            isSigningInGoogle = signingInGoogle
+            isSigningInGoogle = authArr[0] as Boolean,
+            isAuthLoading = authArr[1] as Boolean,
+            isSyncingServer = authArr[2] as Boolean,
+            authErrorMessage = authArr[3] as String?
         )
     }
 
@@ -187,7 +217,15 @@ class UserProfileViewModel(
             googleEmail = settings.googleEmail,
             googlePhotoUrl = settings.googlePhotoUrl,
             isGoogleSignedIn = settings.isGoogleSignedIn,
+            isAccountSignedIn = settings.isAccountSignedIn,
+            isBackendSynced = settings.isBackendSynced,
+            authProvider = settings.authProvider,
+            accountUsername = settings.accountUsername,
+            accountEmail = settings.accountEmail,
             isSigningInGoogle = controls.isSigningInGoogle,
+            isAuthLoading = controls.isAuthLoading,
+            isSyncingServer = controls.isSyncingServer,
+            authErrorMessage = controls.authErrorMessage,
             isCheckingIdPhoto = controls.isCheckingIdPhoto,
             adultVerifyError = controls.adultVerifyError,
             characters = summaries,
@@ -327,6 +365,10 @@ class UserProfileViewModel(
         adultVerifyErrorFlow.value = null
     }
 
+    fun clearAuthError() {
+        authErrorMessageFlow.value = null
+    }
+
     fun verifyOwnerPin(pin: String): Boolean {
         val clean = pin.trim()
         return if (clean.isNotEmpty() && clean.equals(AppSettings.OWNER_SECRET_PIN, ignoreCase = true)) {
@@ -350,11 +392,97 @@ class UserProfileViewModel(
         }
     }
 
+    fun loginWithPassword(
+        identifier: String,
+        password: String,
+        onSuccess: () -> Unit
+    ) {
+        if (isAuthLoadingFlow.value) return
+        val cleanId = identifier.trim()
+        if (cleanId.isEmpty() || password.isEmpty()) {
+            authErrorMessageFlow.value = "Masukkan email/username dan kata sandi."
+            return
+        }
+        isAuthLoadingFlow.value = true
+        authErrorMessageFlow.value = null
+        viewModelScope.launch {
+            val res = repository.loginWithPasswordAndSync(cleanId, password)
+            isAuthLoadingFlow.value = false
+            res.fold(
+                onSuccess = { account ->
+                    onSuccess()
+                    val label = account.email ?: account.username ?: account.accountId
+                    _snackbarEvents.emit("Berhasil masuk ($label). Saldo Diamond & item akun tersinkron.")
+                },
+                onFailure = { err ->
+                    authErrorMessageFlow.value = err.message ?: "Gagal masuk ke akun VelvetChat."
+                }
+            )
+        }
+    }
+
+    fun registerWithPassword(
+        email: String,
+        username: String,
+        password: String,
+        displayName: String,
+        onSuccess: () -> Unit
+    ) {
+        if (isAuthLoadingFlow.value) return
+        val cleanEmail = email.trim()
+        val cleanUsername = username.trim()
+        if (cleanEmail.isEmpty() && cleanUsername.isEmpty()) {
+            authErrorMessageFlow.value = "Isi email atau username untuk mendaftar."
+            return
+        }
+        if (password.length < 6) {
+            authErrorMessageFlow.value = "Kata sandi minimal 6 karakter."
+            return
+        }
+        isAuthLoadingFlow.value = true
+        authErrorMessageFlow.value = null
+        viewModelScope.launch {
+            val res = repository.registerWithPasswordAndSync(
+                email = cleanEmail.ifBlank { null },
+                username = cleanUsername.ifBlank { null },
+                password = password,
+                displayName = displayName.trim().ifBlank { null }
+            )
+            isAuthLoadingFlow.value = false
+            res.fold(
+                onSuccess = { account ->
+                    onSuccess()
+                    _snackbarEvents.emit("Akun ${account.accountId} berhasil dibuat & terhubung ke server!")
+                },
+                onFailure = { err ->
+                    authErrorMessageFlow.value = err.message ?: "Gagal mendaftarkan akun baru."
+                }
+            )
+        }
+    }
+
+    fun syncAccountNow() {
+        if (isSyncingServerFlow.value) return
+        isSyncingServerFlow.value = true
+        viewModelScope.launch {
+            val res = repository.refreshAccountStateFromServer()
+            isSyncingServerFlow.value = false
+            res.fold(
+                onSuccess = {
+                    _snackbarEvents.emit("Saldo Diamond, item & riwayat akun berhasil disinkronkan.")
+                },
+                onFailure = { err ->
+                    _snackbarEvents.emit(err.message ?: "Gagal menyinkronkan akun dengan server.")
+                }
+            )
+        }
+    }
+
     fun signInWithGoogle(context: Context) {
         if (isSigningInGoogleFlow.value) return
         if (!GoogleSignInHelper.isWebClientIdConfigured(context)) {
             viewModelScope.launch {
-                _snackbarEvents.emit("Login Google belum tersedia pada perangkat/build ini.")
+                _snackbarEvents.emit("Login Google butuh Client ID; gunakan tombol Masuk / Daftar Akun VelvetChat di atas.")
             }
             return
         }
@@ -363,26 +491,31 @@ class UserProfileViewModel(
             val result = GoogleSignInHelper.signInWithGoogle(context)
             result.fold(
                 onSuccess = { account ->
-                    val isOwner = repository.saveGoogleSignInSession(
-                        uid = account.uid,
-                        email = account.email,
-                        displayName = account.displayName,
-                        photoUrl = account.photoUrl
-                    )
+                    val syncResult = repository.loginWithGoogleAndSync(account)
                     isSigningInGoogleFlow.value = false
-                    if (isOwner) {
-                        _snackbarEvents.emit(
-                            "Selamat datang (${account.email})! Status VIP, 999.999 Diamond, Mode 18+, Memori & Energi Tanpa Batas aktif."
-                        )
-                    } else {
-                        _snackbarEvents.emit("Berhasil masuk dengan Google: ${account.email}")
-                    }
+                    syncResult.fold(
+                        onSuccess = { isOwner ->
+                            if (isOwner) {
+                                _snackbarEvents.emit(
+                                    "Selamat datang (${account.email})! Status VIP, 999.999 Diamond, Mode 18+ & Memori aktif."
+                                )
+                            } else {
+                                _snackbarEvents.emit("Berhasil masuk dengan Google & sinkron server: ${account.email}")
+                            }
+                        },
+                        onFailure = { err ->
+                            GoogleSignInHelper.signOut(context)
+                            _snackbarEvents.emit(
+                                err.message ?: "Gagal menyambungkan akun Google ke server Diamond."
+                            )
+                        }
+                    )
                 },
                 onFailure = { err ->
                     isSigningInGoogleFlow.value = false
                     when (err) {
                         is GoogleSignInConfigException -> {
-                            _snackbarEvents.emit("Login Google belum tersedia pada perangkat/build ini.")
+                            _snackbarEvents.emit("Login Google belum tersedia pada build ini; gunakan Login Akun VelvetChat.")
                         }
                         is GoogleSignInCancelledException -> {
                             _snackbarEvents.emit("Login Google dibatalkan.")
@@ -401,9 +534,9 @@ class UserProfileViewModel(
         isSigningInGoogleFlow.value = true
         viewModelScope.launch {
             GoogleSignInHelper.signOut(context)
-            repository.clearGoogleSignInSession()
+            repository.logoutAccountSession()
             isSigningInGoogleFlow.value = false
-            _snackbarEvents.emit("Sesi keluar. Beralih ke akun tamu lokal unik.")
+            _snackbarEvents.emit("Keluar dari akun. Karakter, obrolan & ingatan tetap tersimpan lokal di perangkat.")
         }
     }
 

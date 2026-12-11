@@ -5,6 +5,7 @@ import com.example.data.json.AvatarStorageHelper
 import com.example.data.local.AppDatabase
 import com.example.data.preferences.SettingsDataStore
 import com.example.data.remote.GeminiApiService
+import com.example.data.remote.VelvetBackendApi
 import com.example.data.repository.PersonaRepository
 
 class PersonaApplication : Application() {
@@ -20,6 +21,7 @@ class PersonaApplication : Application() {
             giftCodeDao = db.giftCodeDao(),
             settingsDataStore = SettingsDataStore(this),
             geminiApiService = GeminiApiService(),
+            velvetBackendApi = VelvetBackendApi(),
             avatarStorageHelper = AvatarStorageHelper(this)
         )
     }

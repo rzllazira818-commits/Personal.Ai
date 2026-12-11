@@ -28,8 +28,11 @@ import com.example.data.preferences.AppSettings
 import com.example.data.preferences.DiamondEconomy
 import com.example.data.preferences.ReplyStyle
 import com.example.data.preferences.SettingsDataStore
+import com.example.auth.GoogleAccountProfile
 import com.example.data.remote.ChatTurnInput
 import com.example.data.remote.GeminiApiService
+import com.example.data.remote.ServerAccountSnapshot
+import com.example.data.remote.VelvetBackendApi
 import com.example.ui.phone.CharacterPhoneGenerator
 import java.io.File
 import java.util.Locale
@@ -66,6 +69,7 @@ class PersonaRepository(
     private val giftCodeDao: GiftCodeDao,
     private val settingsDataStore: SettingsDataStore,
     private val geminiApiService: GeminiApiService,
+    private val velvetBackendApi: VelvetBackendApi = VelvetBackendApi(),
     private val avatarStorageHelper: AvatarStorageHelper
 ) {
     val settingsFlow: Flow<AppSettings> = settingsDataStore.settingsFlow
@@ -479,8 +483,9 @@ class PersonaRepository(
             return Result.failure(MissingAiAccessKeyException())
         }
 
-        val spendResult = settingsDataStore.spendDiamonds(
+        val spendResult = spendDiamondsAuthoritative(
             amount = DiamondEconomy.COST_REQUEST_PAP,
+            itemKey = "pap_selfie:$characterId",
             actionLabel = "Minta Pap / Selfie"
         )
         if (spendResult.isFailure) {
@@ -569,8 +574,9 @@ class PersonaRepository(
             return Result.failure(MissingAiAccessKeyException())
         }
 
-        val spendResult = settingsDataStore.spendDiamonds(
+        val spendResult = spendDiamondsAuthoritative(
             amount = DiamondEconomy.COST_CREATE_VIDEO,
+            itemKey = "short_video:$characterId",
             actionLabel = "Bikin Video Pendek Karakter"
         )
         if (spendResult.isFailure) {
@@ -667,8 +673,9 @@ class PersonaRepository(
         if (settings.apiKey.isBlank()) {
             return Result.failure(MissingAiAccessKeyException())
         }
-        return settingsDataStore.spendDiamonds(
+        return spendDiamondsAuthoritative(
             amount = DiamondEconomy.COST_OPEN_PHONE,
+            itemKey = "phone_unlock",
             actionLabel = "Buka HP Pribadi Karakter"
         ).map { Unit }
     }
@@ -872,8 +879,9 @@ class PersonaRepository(
             )
         }
 
-        val spendResult = settingsDataStore.spendDiamonds(
+        val spendResult = spendDiamondsAuthoritative(
             amount = DiamondEconomy.COST_GACHA_PULL,
+            itemKey = "gacha_card:$characterId",
             actionLabel = "Tarik Gacha Kartu 1x"
         )
         if (spendResult.isFailure) {
@@ -1021,6 +1029,90 @@ class PersonaRepository(
 
     suspend fun syncOwnerByAccountIdIfMatched() = settingsDataStore.syncOwnerByAccountIdIfMatched()
 
+    suspend fun saveBackendBaseUrl(url: String) =
+        settingsDataStore.saveBackendBaseUrl(url)
+
+    suspend fun loginWithGoogleAndSync(profile: GoogleAccountProfile): Result<Boolean> {
+        val settings = settingsDataStore.getSettingsOnce()
+        return velvetBackendApi.loginWithGoogleIdToken(
+            baseUrl = settings.backendBaseUrl,
+            idToken = profile.idToken
+        ).mapCatching { authResp ->
+            settingsDataStore.saveBackendAccountSession(authResp.token, authResp.account)
+            authResp.account.vipOwner
+        }
+    }
+
+    suspend fun loginWithPasswordAndSync(
+        identifier: String,
+        password: String
+    ): Result<ServerAccountSnapshot> {
+        val settings = settingsDataStore.getSettingsOnce()
+        return velvetBackendApi.loginWithPassword(
+            baseUrl = settings.backendBaseUrl,
+            identifier = identifier,
+            password = password
+        ).mapCatching { authResp ->
+            settingsDataStore.saveBackendAccountSession(authResp.token, authResp.account)
+            authResp.account
+        }
+    }
+
+    suspend fun registerWithPasswordAndSync(
+        email: String?,
+        username: String?,
+        password: String,
+        displayName: String?
+    ): Result<ServerAccountSnapshot> {
+        val settings = settingsDataStore.getSettingsOnce()
+        return velvetBackendApi.registerAccount(
+            baseUrl = settings.backendBaseUrl,
+            email = email,
+            username = username,
+            password = password,
+            displayName = displayName
+        ).mapCatching { authResp ->
+            settingsDataStore.saveBackendAccountSession(authResp.token, authResp.account)
+            authResp.account
+        }
+    }
+
+    suspend fun refreshAccountStateFromServer(): Result<ServerAccountSnapshot> {
+        val settings = settingsDataStore.getSettingsOnce()
+        val token = settings.authToken
+            ?: return Result.failure(IllegalStateException("Masuk ke akun VelvetChat terlebih dahulu untuk sinkronisasi server."))
+        return velvetBackendApi.fetchAccountState(
+            baseUrl = settings.backendBaseUrl,
+            token = token
+        ).mapCatching { snapshot ->
+            settingsDataStore.applyServerAccountSnapshot(snapshot)
+            snapshot
+        }
+    }
+
+    private suspend fun spendDiamondsAuthoritative(
+        amount: Int,
+        itemKey: String?,
+        actionLabel: String
+    ): Result<Int> {
+        val settings = settingsDataStore.getSettingsOnce()
+        val token = settings.authToken
+        return if (!token.isNullOrBlank()) {
+            velvetBackendApi.spendOrUnlockItem(
+                baseUrl = settings.backendBaseUrl,
+                token = token,
+                amount = amount,
+                itemKey = itemKey,
+                actionLabel = actionLabel
+            ).mapCatching { resp ->
+                settingsDataStore.applyServerAccountSnapshot(resp.account)
+                resp.balance
+            }
+        } else {
+            settingsDataStore.spendDiamonds(amount = amount, actionLabel = actionLabel)
+        }
+    }
+
     suspend fun saveGoogleSignInSession(
         uid: String,
         email: String,
@@ -1033,10 +1125,28 @@ class PersonaRepository(
         photoUrl = photoUrl
     )
 
-    suspend fun clearGoogleSignInSession() = settingsDataStore.clearGoogleSignInSession()
+    suspend fun clearGoogleSignInSession() = settingsDataStore.clearAccountSession()
 
-    suspend fun skipEnergyCooldownWithDiamonds(): Result<Int> =
-        settingsDataStore.skipEnergyCooldownWithDiamonds()
+    suspend fun logoutAccountSession() = settingsDataStore.clearAccountSession()
+
+    suspend fun skipEnergyCooldownWithDiamonds(): Result<Int> {
+        val settings = settingsDataStore.getSettingsOnce()
+        val token = settings.authToken
+        if (!token.isNullOrBlank()) {
+            return velvetBackendApi.spendOrUnlockItem(
+                baseUrl = settings.backendBaseUrl,
+                token = token,
+                amount = DiamondEconomy.COST_SKIP_COOLDOWN,
+                itemKey = "skip_cooldown",
+                actionLabel = "Lewati Jeda Energi"
+            ).mapCatching { resp ->
+                settingsDataStore.applyServerAccountSnapshot(resp.account)
+                settingsDataStore.resetSessionEnergyAfterPaidSkip()
+                resp.balance
+            }
+        }
+        return settingsDataStore.skipEnergyCooldownWithDiamonds()
+    }
 
     suspend fun saveUserProfile(name: String, bio: String, avatarPath: String?) {
         val oldPath = settingsDataStore.getSettingsOnce().userAvatarPath
@@ -1055,26 +1165,117 @@ class PersonaRepository(
     suspend fun setAdultModeEnabled(enabled: Boolean) =
         settingsDataStore.setAdultModeEnabled(enabled)
 
-    suspend fun unlockAdultMode30DaysWithDiamonds(): Result<Long> =
-        settingsDataStore.unlockAdultMode30DaysWithDiamonds()
+    suspend fun unlockAdultMode30DaysWithDiamonds(): Result<Long> {
+        val settings = settingsDataStore.getSettingsOnce()
+        val token = settings.authToken
+        if (!token.isNullOrBlank()) {
+            return velvetBackendApi.spendOrUnlockItem(
+                baseUrl = settings.backendBaseUrl,
+                token = token,
+                amount = DiamondEconomy.COST_ADULT_MODE_30_DAYS,
+                itemKey = "adult_mode_30d",
+                actionLabel = "Mode Dewasa 18+ (30 Hari)"
+            ).mapCatching { resp ->
+                settingsDataStore.applyServerAccountSnapshot(resp.account)
+                settingsDataStore.setAdultModeEnabled(true)
+                resp.account.adultModeExpiresAtMillis
+            }
+        }
+        return settingsDataStore.unlockAdultMode30DaysWithDiamonds()
+    }
 
     suspend fun activateOwnerVipPermanent() =
         settingsDataStore.activateOwnerVipPermanent()
 
-    suspend fun claimDailyLoginMission(): Result<Int> =
-        settingsDataStore.claimDailyLoginMission()
+    suspend fun claimDailyLoginMission(): Result<Int> {
+        val settings = settingsDataStore.getSettingsOnce()
+        val token = settings.authToken
+        if (!token.isNullOrBlank()) {
+            return velvetBackendApi.claimMission(
+                baseUrl = settings.backendBaseUrl,
+                token = token,
+                missionType = "login"
+            ).mapCatching { resp ->
+                settingsDataStore.applyServerAccountSnapshot(resp.account)
+                resp.reward
+            }
+        }
+        return settingsDataStore.claimDailyLoginMission()
+    }
 
-    suspend fun claimDailyChatMission(): Result<Int> =
-        settingsDataStore.claimDailyChatMission()
+    suspend fun claimDailyChatMission(): Result<Int> {
+        val settings = settingsDataStore.getSettingsOnce()
+        val token = settings.authToken
+        if (!token.isNullOrBlank()) {
+            if (settings.dailyChatClaimedToday) {
+                return Result.failure(IllegalStateException("Hadiah Misi 15 Pesan Chat sudah diklaim hari ini."))
+            }
+            if (settings.dailyChatCountToday < DiamondEconomy.DAILY_CHAT_TARGET) {
+                return Result.failure(
+                    IllegalStateException("Kirim ${DiamondEconomy.DAILY_CHAT_TARGET - settings.dailyChatCountToday} pesan lagi untuk mengklaim hadiah ini.")
+                )
+            }
+            return velvetBackendApi.claimMission(
+                baseUrl = settings.backendBaseUrl,
+                token = token,
+                missionType = "chat15"
+            ).mapCatching { resp ->
+                settingsDataStore.applyServerAccountSnapshot(resp.account)
+                resp.reward
+            }
+        }
+        return settingsDataStore.claimDailyChatMission()
+    }
 
-    suspend fun claimDailyExportMission(): Result<Int> =
-        settingsDataStore.claimDailyExportMission()
+    suspend fun claimDailyExportMission(): Result<Int> {
+        val settings = settingsDataStore.getSettingsOnce()
+        val token = settings.authToken
+        if (!token.isNullOrBlank()) {
+            if (settings.dailyExportClaimedToday) {
+                return Result.failure(IllegalStateException("Hadiah Misi Export/Bagikan Karakter sudah diklaim hari ini."))
+            }
+            if (!settings.dailyExportDoneToday) {
+                return Result.failure(IllegalStateException("Ekspor atau bagikan 1 file karakter (.velvet) terlebih dahulu."))
+            }
+            return velvetBackendApi.claimMission(
+                baseUrl = settings.backendBaseUrl,
+                token = token,
+                missionType = "export"
+            ).mapCatching { resp ->
+                settingsDataStore.applyServerAccountSnapshot(resp.account)
+                resp.reward
+            }
+        }
+        return settingsDataStore.claimDailyExportMission()
+    }
 
     suspend fun createGiftCode(amount: Int): Result<GiftCodeEntity> {
         if (amount !in DiamondEconomy.GIFT_NOMINAL_OPTIONS) {
             return Result.failure(IllegalArgumentException("Nominal gift harus 25, 50, atau 100 Diamond."))
         }
         val settings = settingsDataStore.getSettingsOnce()
+        val token = settings.authToken
+        if (!token.isNullOrBlank()) {
+            return velvetBackendApi.createGiftCode(
+                baseUrl = settings.backendBaseUrl,
+                token = token,
+                amount = amount
+            ).mapCatching { resp ->
+                settingsDataStore.applyServerAccountSnapshot(resp.account)
+                val entity = GiftCodeEntity(
+                    code = resp.code,
+                    amount = resp.amount,
+                    createdByAccountId = resp.account.accountId,
+                    createdAt = System.currentTimeMillis(),
+                    expiresAt = resp.expiresAt,
+                    isRedeemed = false,
+                    redeemedAt = null
+                )
+                giftCodeDao.insertGiftCode(entity)
+                entity
+            }
+        }
+
         val spendRes = settingsDataStore.spendDiamonds(
             amount = amount,
             actionLabel = "Buat Kode Gift $amount Diamond"
@@ -1109,6 +1310,23 @@ class PersonaRepository(
         val normalized = rawCode.trim().uppercase(Locale.US)
         if (normalized.isEmpty()) {
             return Result.failure(IllegalArgumentException("Masukkan kode redeem terlebih dahulu."))
+        }
+
+        val settings = settingsDataStore.getSettingsOnce()
+        val token = settings.authToken
+        if (!token.isNullOrBlank()) {
+            return velvetBackendApi.redeemCode(
+                baseUrl = settings.backendBaseUrl,
+                token = token,
+                code = normalized
+            ).mapCatching { resp ->
+                settingsDataStore.applyServerAccountSnapshot(resp.account)
+                DiamondEconomy.RedeemOutcome.DiamondsAdded(
+                    code = resp.code,
+                    reward = resp.reward,
+                    newBalance = resp.account.balance
+                )
+            }
         }
 
         if (normalized.startsWith("GIFT-")) {
@@ -1173,8 +1391,9 @@ class PersonaRepository(
         }
         val settings = settingsDataStore.getSettingsOnce()
         if (pinAsCore && !settings.isOwnerAccount && !settings.isVipUnlocked) {
-            val spendRes = settingsDataStore.spendDiamonds(
+            val spendRes = spendDiamondsAuthoritative(
                 amount = DiamondEconomy.COST_CORE_MEMORY,
+                itemKey = "core_memory:$characterId",
                 actionLabel = "Jadikan Ingatan Inti"
             )
             if (spendRes.isFailure) {
@@ -1204,8 +1423,9 @@ class PersonaRepository(
         if (makeCore) {
             val settings = settingsDataStore.getSettingsOnce()
             if (!settings.isOwnerAccount && !settings.isVipUnlocked) {
-                val spendRes = settingsDataStore.spendDiamonds(
+                val spendRes = spendDiamondsAuthoritative(
                     amount = DiamondEconomy.COST_CORE_MEMORY,
+                    itemKey = "core_memory:${item.characterId}",
                     actionLabel = "Jadikan Ingatan Inti"
                 )
                 if (spendRes.isFailure) {

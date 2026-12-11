@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -34,9 +35,12 @@ import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -63,6 +67,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -620,3 +627,203 @@ fun MyCardsVaultDialog(
         }
     }
 }
+
+@Composable
+fun VelvetAccountAuthDialog(
+    isLoading: Boolean,
+    errorMessage: String?,
+    onLogin: (identifier: String, password: String) -> Unit,
+    onRegister: (email: String, username: String, password: String, displayName: String) -> Unit,
+    onClearError: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var isRegisterMode by remember { mutableStateOf(false) }
+    var identifierInput by remember { mutableStateOf("") }
+    var emailInput by remember { mutableStateOf("") }
+    var usernameInput by remember { mutableStateOf("") }
+    var displayNameInput by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isLoading) onDismiss() },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = if (isRegisterMode) "Daftar Akun VelvetChat" else "Masuk Akun VelvetChat",
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Saldo Diamond, riwayat top-up/redeem, dan item akun disimpan aman di server agar tidak hilang saat ganti perangkat.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = !isRegisterMode,
+                        onClick = {
+                            isRegisterMode = false
+                            onClearError()
+                        },
+                        label = { Text("Masuk") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("auth_mode_login_chip")
+                    )
+                    FilterChip(
+                        selected = isRegisterMode,
+                        onClick = {
+                            isRegisterMode = true
+                            onClearError()
+                        },
+                        label = { Text("Daftar Baru") },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("auth_mode_register_chip")
+                    )
+                }
+
+                if (!isRegisterMode) {
+                    OutlinedTextField(
+                        value = identifierInput,
+                        onValueChange = {
+                            identifierInput = it
+                            onClearError()
+                        },
+                        label = { Text("Email atau Username") },
+                        placeholder = { Text("email@contoh.com atau username") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_identifier_input")
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = emailInput,
+                        onValueChange = {
+                            emailInput = it
+                            onClearError()
+                        },
+                        label = { Text("Email") },
+                        placeholder = { Text("email@contoh.com") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_register_email_input")
+                    )
+                    OutlinedTextField(
+                        value = usernameInput,
+                        onValueChange = {
+                            usernameInput = it
+                            onClearError()
+                        },
+                        label = { Text("Username (opsional)") },
+                        placeholder = { Text("mis. luna_velvet") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_register_username_input")
+                    )
+                    OutlinedTextField(
+                        value = displayNameInput,
+                        onValueChange = { displayNameInput = it },
+                        label = { Text("Nama Tampilan (opsional)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_register_displayname_input")
+                    )
+                }
+
+                OutlinedTextField(
+                    value = passwordInput,
+                    onValueChange = {
+                        passwordInput = it
+                        onClearError()
+                    },
+                    label = { Text("Kata Sandi") },
+                    placeholder = { Text(if (isRegisterMode) "Minimal 6 karakter" else "Masukkan kata sandi") },
+                    singleLine = true,
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (passwordVisible) "Sembunyikan sandi" else "Tampilkan sandi"
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auth_password_input")
+                )
+
+                if (!errorMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (isRegisterMode) {
+                        onRegister(emailInput, usernameInput, passwordInput, displayNameInput)
+                    } else {
+                        onLogin(identifierInput, passwordInput)
+                    }
+                },
+                enabled = !isLoading,
+                modifier = Modifier.testTag("auth_submit_button")
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text(if (isRegisterMode) "Daftar & Masuk" else "Masuk")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isLoading
+            ) {
+                Text("Batal")
+            }
+        }
+    )
+}
+

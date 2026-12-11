@@ -30,12 +30,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.Edit
@@ -44,6 +47,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -126,6 +130,7 @@ fun UserProfileScreen(
     var showMyCardsDialog by remember { mutableStateOf(false) }
     var showAdultVerifyDialog by remember { mutableStateOf(false) }
     var showApiKeyGuideDialog by remember { mutableStateOf(false) }
+    var showAccountAuthDialog by remember { mutableStateOf(false) }
     var showOwnerPinDialog by remember { mutableStateOf(false) }
     var ownerPinInput by remember { mutableStateOf("") }
     var ownerPinError by remember { mutableStateOf<String?>(null) }
@@ -236,7 +241,7 @@ fun UserProfileScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // 1. Header Profil Akun + Login Google
+                // 1. Header Profil Akun + Sinkronisasi Server & Login
                 UserProfileHeaderCard(
                     uiState = uiState,
                     onEditClick = { showEditProfileDialog = true },
@@ -244,6 +249,11 @@ fun UserProfileScreen(
                         clipboardManager.setText(AnnotatedString(uiState.userAccountId))
                         viewModel.notifyMessage("ID akun ${uiState.userAccountId} disalin.")
                     },
+                    onOpenAccountAuth = {
+                        viewModel.clearAuthError()
+                        showAccountAuthDialog = true
+                    },
+                    onSyncServer = { viewModel.syncAccountNow() },
                     onSignInGoogle = { viewModel.signInWithGoogle(context) },
                     onSignOutGoogle = { viewModel.signOutGoogle(context) }
                 )
@@ -467,6 +477,28 @@ fun UserProfileScreen(
         )
     }
 
+    if (showAccountAuthDialog) {
+        VelvetAccountAuthDialog(
+            isLoading = uiState.isAuthLoading,
+            errorMessage = uiState.authErrorMessage,
+            onLogin = { identifier, password ->
+                viewModel.loginWithPassword(identifier, password) {
+                    showAccountAuthDialog = false
+                }
+            },
+            onRegister = { email, username, password, displayName ->
+                viewModel.registerWithPassword(email, username, password, displayName) {
+                    showAccountAuthDialog = false
+                }
+            },
+            onClearError = viewModel::clearAuthError,
+            onDismiss = {
+                viewModel.clearAuthError()
+                showAccountAuthDialog = false
+            }
+        )
+    }
+
     if (showOwnerPinDialog) {
         AlertDialog(
             onDismissRequest = {
@@ -561,6 +593,8 @@ private fun UserProfileHeaderCard(
     uiState: UserProfileUiState,
     onEditClick: () -> Unit,
     onCopyId: () -> Unit,
+    onOpenAccountAuth: () -> Unit,
+    onSyncServer: () -> Unit,
     onSignInGoogle: () -> Unit,
     onSignOutGoogle: () -> Unit
 ) {
@@ -722,19 +756,22 @@ private fun UserProfileHeaderCard(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Email,
+                            imageVector = if (uiState.isBackendSynced) Icons.Rounded.CloudDone else Icons.Rounded.Email,
                             contentDescription = null,
-                            tint = if (uiState.isGoogleSignedIn) Color(0xFF38BDF8) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (uiState.isBackendSynced || uiState.isGoogleSignedIn) Color(0xFF38BDF8) else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(13.dp)
                         )
+                        val activeIdentity = uiState.accountEmail
+                            ?: uiState.googleEmail
+                            ?: uiState.accountUsername?.let { "@$it" }
                         Text(
                             text = when {
-                                uiState.isGoogleSignedIn && !uiState.googleEmail.isNullOrBlank() -> uiState.googleEmail
+                                !activeIdentity.isNullOrBlank() -> activeIdentity
                                 uiState.isOwnerBypass -> "Akun Terverifikasi (${uiState.userAccountId})"
-                                else -> "Belum login akun Google"
+                                else -> "Mode Tamu Lokal (belum login)"
                             },
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (uiState.isGoogleSignedIn || uiState.isOwnerBypass) {
+                            color = if (uiState.isAccountSignedIn || uiState.isOwnerBypass) {
                                 MaterialTheme.colorScheme.onSurface
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -768,7 +805,7 @@ private fun UserProfileHeaderCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Akun Google & Identitas Aktif
+            // Akun Server VelvetChat & Login Google (Tanpa Firebase)
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -776,7 +813,7 @@ private fun UserProfileHeaderCard(
                     width = 1.dp,
                     color = if (uiState.isOwnerAccount) {
                         Color(0x66FBBF24)
-                    } else if (uiState.isGoogleSignedIn) {
+                    } else if (uiState.isBackendSynced || uiState.isGoogleSignedIn) {
                         Color(0x5538BDF8)
                     } else {
                         MaterialTheme.colorScheme.outline
@@ -797,19 +834,34 @@ private fun UserProfileHeaderCard(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.isBackendSynced) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                                    contentDescription = null,
+                                    tint = if (uiState.isBackendSynced) Color(0xFF34D399) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        uiState.isBackendSynced && uiState.isGoogleSignedIn -> "Akun Google Tersinkron Server"
+                                        uiState.isBackendSynced -> "Akun VelvetChat Tersinkron Server"
+                                        uiState.isOwnerBypass -> "Status VIP Aktif"
+                                        else -> "Sinkronisasi Akun & Diamond"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            val identityLine = uiState.accountEmail
+                                ?: uiState.googleEmail
+                                ?: uiState.accountUsername?.let { "@$it" }
                             Text(
                                 text = when {
-                                    uiState.isGoogleSignedIn -> "Akun Google Terhubung"
-                                    uiState.isOwnerBypass -> "Status VIP Aktif"
-                                    else -> "Akun Google"
-                                },
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = when {
-                                    uiState.isGoogleSignedIn && !uiState.googleEmail.isNullOrBlank() ->
-                                        "${uiState.googleEmail} • ID ${uiState.userAccountId}"
+                                    !identityLine.isNullOrBlank() ->
+                                        "$identityLine • ID ${uiState.userAccountId}"
                                     uiState.isOwnerBypass ->
                                         "VIP Penuh • ID ${uiState.userAccountId}"
                                     else ->
@@ -822,38 +874,93 @@ private fun UserProfileHeaderCard(
                             )
                         }
 
-                        if (uiState.isGoogleSignedIn || uiState.isOwnerBypass) {
-                            OutlinedButton(
-                                onClick = onSignOutGoogle,
-                                enabled = !uiState.isSigningInGoogle,
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("google_sign_out_button")
+                        if (uiState.isAccountSignedIn || uiState.isOwnerBypass) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                if (uiState.isSigningInGoogle) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                        contentDescription = "Keluar akun",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Keluar", style = MaterialTheme.typography.labelMedium)
+                                if (uiState.isBackendSynced) {
+                                    IconButton(
+                                        onClick = onSyncServer,
+                                        enabled = !uiState.isSyncingServer,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("profile_sync_server_button")
+                                    ) {
+                                        if (uiState.isSyncingServer) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = "Sinkronkan akun dengan server",
+                                                tint = Color(0xFF38BDF8),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = onSignOutGoogle,
+                                    enabled = !uiState.isSigningInGoogle,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("google_sign_out_button")
+                                ) {
+                                    if (uiState.isSigningInGoogle) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                            contentDescription = "Keluar akun",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Keluar", style = MaterialTheme.typography.labelMedium)
+                                    }
                                 }
                             }
                         }
                     }
 
-                    if (!uiState.isGoogleSignedIn && !uiState.isOwnerBypass) {
+                    Text(
+                        text = "Saldo Diamond, riwayat top-up/redeem & item akun tersimpan di server. Karakter, obrolan & ingatan tetap tersimpan lokal di perangkat (.velvet).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (!uiState.isAccountSignedIn && !uiState.isOwnerBypass) {
+                        FilledTonalButton(
+                            onClick = onOpenAccountAuth,
+                            enabled = !uiState.isAuthLoading && !uiState.isSigningInGoogle,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("auth_login_open_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Login,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Masuk / Daftar Akun VelvetChat",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
+
                         Button(
                             onClick = onSignInGoogle,
-                            enabled = !uiState.isSigningInGoogle,
+                            enabled = !uiState.isSigningInGoogle && !uiState.isAuthLoading,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color.White,

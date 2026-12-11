@@ -32,12 +32,17 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Redeem
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ShoppingBag
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -77,8 +82,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import com.example.data.local.GiftCodeEntity
 import com.example.data.preferences.DiamondEconomy
+import com.example.data.remote.ServerHistoryEntry
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,6 +131,29 @@ fun DiamondShopScreen(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Kembali"
                         )
+                    }
+                },
+                actions = {
+                    if (uiState.isBackendSynced) {
+                        IconButton(
+                            onClick = viewModel::syncServerState,
+                            enabled = !uiState.isSyncingServer,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("shop_sync_server_button")
+                        ) {
+                            if (uiState.isSyncingServer) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Sinkronkan saldo dan riwayat server"
+                                )
+                            }
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -645,6 +679,13 @@ fun DiamondShopScreen(
                     }
                 )
 
+                // Server Account Items & Top-Up / Redeem History Card
+                ServerAccountHistoryCard(
+                    isBackendSynced = uiState.isBackendSynced,
+                    ownedItems = uiState.ownedServerItems,
+                    history = uiState.serverHistory
+                )
+
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
@@ -919,3 +960,188 @@ private fun MissionRowItem(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ServerAccountHistoryCard(
+    isBackendSynced: Boolean,
+    ownedItems: Set<String>,
+    history: List<ServerHistoryEntry>
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("shop_account_history_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = Color(0xFF38BDF8)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Item Akun & Riwayat Server",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (isBackendSynced) Color(0x2634D399) else MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isBackendSynced) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDone,
+                                contentDescription = null,
+                                tint = Color(0xFF34D399),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        Text(
+                            text = if (isBackendSynced) "Tersinkron" else "Tamu Lokal",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isBackendSynced) Color(0xFF34D399) else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (!isBackendSynced) {
+                Text(
+                    text = "Masuk ke akun VelvetChat atau Google di halaman Profil agar saldo Diamond, item akun, dan riwayat top-up/redeem tersimpan di server dan tidak hilang saat ganti perangkat.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                if (ownedItems.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Inventory2,
+                            contentDescription = null,
+                            tint = Color(0xFFA78BFA),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Item Milik Akun (${ownedItems.size})",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ownedItems.sorted().forEach { itemKey ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color(0x26A78BFA),
+                                border = BorderStroke(1.dp, Color(0x55A78BFA))
+                            ) {
+                                Text(
+                                    text = formatOwnedItemLabel(itemKey),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFE9D5FF),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Riwayat Top-Up, Redeem & Transaksi",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (history.isEmpty()) {
+                    Text(
+                        text = "Belum ada catatan transaksi di server untuk akun ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    val sdf = remember { SimpleDateFormat("dd MMM HH:mm", Locale("id", "ID")) }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        history.take(15).forEach { entry ->
+                            val isCredit = entry.amount >= 0
+                            val amountLabel = if (isCredit) {
+                                "+${DiamondEconomy.formatDiamonds(entry.amount)} 💎"
+                            } else {
+                                "${DiamondEconomy.formatDiamonds(entry.amount)} 💎"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = entry.title.ifBlank { entry.type },
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        val timeLabel = if (entry.timestamp > 0L) sdf.format(Date(entry.timestamp)) else "-"
+                                        Text(
+                                            text = "$timeLabel • Saldo: ${DiamondEconomy.formatDiamonds(entry.balanceAfter)} 💎",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = amountLabel,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isCredit) Color(0xFF34D399) else Color(0xFFFBBF24)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatOwnedItemLabel(itemKey: String): String {
+    return when {
+        itemKey == "adult_mode_30d" -> "Mode Dewasa 18+ (30 Hari)"
+        itemKey == "phone_unlock" -> "Akses HP Karakter"
+        itemKey == "skip_cooldown" -> "Lewati Jeda Energi"
+        itemKey.startsWith("pap_selfie:") -> "Pap Selfie Karakter"
+        itemKey.startsWith("short_video:") -> "Video Pendek Karakter"
+        itemKey.startsWith("gacha_card:") -> "Koleksi Gacha"
+        itemKey.startsWith("core_memory:") -> "Slot Ingatan Inti"
+        else -> itemKey
+    }
+}
+

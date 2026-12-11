@@ -11,6 +11,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
+import com.example.data.remote.ServerAccountSnapshot
+import com.example.data.remote.ServerHistoryEntry
+import com.example.data.remote.VelvetBackendApi
 import java.security.MessageDigest
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -191,13 +195,26 @@ data class AppSettings(
     val googleEmail: String? = null,
     val googleUid: String? = null,
     val googlePhotoUrl: String? = null,
-    val isGoogleSignedIn: Boolean = false
+    val isGoogleSignedIn: Boolean = false,
+    val backendBaseUrl: String = DEFAULT_BACKEND_URL,
+    val authToken: String? = null,
+    val authProvider: String = "local",
+    val accountUsername: String? = null,
+    val accountEmail: String? = null,
+    val ownedServerItems: Set<String> = emptySet(),
+    val serverHistory: List<ServerHistoryEntry> = emptyList()
 ) {
+    val isAccountSignedIn: Boolean
+        get() = !authToken.isNullOrBlank() || isGoogleSignedIn
+
+    val isBackendSynced: Boolean
+        get() = !authToken.isNullOrBlank()
+
     val isOwnerGoogleAccount: Boolean
         get() = isGoogleSignedIn && googleEmail.equals(OWNER_EMAIL, ignoreCase = true)
 
     val isOwnerAccount: Boolean
-        get() = isOwnerBypass || isOwnerGoogleAccount
+        get() = isOwnerBypass || isOwnerGoogleAccount || (isAccountSignedIn && accountEmail.equals(OWNER_EMAIL, ignoreCase = true))
 
     val hasActiveAdultAccess: Boolean
         get() = isOwnerAccount || isVipUnlocked || (adultModePurchased && adultModeExpiresAtMillis > System.currentTimeMillis())
@@ -226,6 +243,8 @@ data class AppSettings(
         const val OWNER_EMAIL = "rzl.lazira818@gmail.com"
         const val ADULT_VERIFICATION_CODE = "VELVET18OK"
         val AVAILABLE_MODELS = listOf(MODEL_FLASH_LITE)
+        val DEFAULT_BACKEND_URL: String
+            get() = BuildConfig.VELVET_BACKEND_URL.trim().trimEnd('/').ifBlank { "http://10.0.2.2:3000" }
     }
 }
 
@@ -265,6 +284,13 @@ class SettingsDataStore(private val context: Context) {
     private val keyGoogleUid = stringPreferencesKey("google_account_uid")
     private val keyGoogleEmail = stringPreferencesKey("google_account_email")
     private val keyGooglePhotoUrl = stringPreferencesKey("google_account_photo_url")
+    private val keyBackendBaseUrl = stringPreferencesKey("velvet_backend_base_url")
+    private val keyAuthToken = stringPreferencesKey("velvet_auth_token")
+    private val keyAuthProvider = stringPreferencesKey("velvet_auth_provider")
+    private val keyAccountUsername = stringPreferencesKey("velvet_account_username")
+    private val keyAccountEmail = stringPreferencesKey("velvet_account_email")
+    private val keyOwnedServerItems = stringSetPreferencesKey("velvet_owned_server_items")
+    private val keyDiamondHistoryJson = stringPreferencesKey("velvet_diamond_history_json")
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val storedModel = prefs[keyModelName]
@@ -328,6 +354,15 @@ class SettingsDataStore(private val context: Context) {
             guestFallbackId
         }
 
+        val authToken = prefs[keyAuthToken]?.takeIf { it.isNotBlank() }
+        val authProvider = prefs[keyAuthProvider]?.takeIf { it.isNotBlank() } ?: if (googleSignedIn) "google" else "local"
+        val accountUsername = prefs[keyAccountUsername]?.takeIf { it.isNotBlank() }
+        val accountEmail = prefs[keyAccountEmail]?.takeIf { it.isNotBlank() } ?: googleEmail
+        val backendBaseUrl = prefs[keyBackendBaseUrl]?.trim()?.trimEnd('/')?.takeIf { it.isNotBlank() }
+            ?: AppSettings.DEFAULT_BACKEND_URL
+        val ownedServerItems = prefs[keyOwnedServerItems].orEmpty()
+        val serverHistory = VelvetBackendApi.parseHistoryJson(prefs[keyDiamondHistoryJson].orEmpty())
+
         AppSettings(
             apiKey = prefs[keyApiKey].orEmpty(),
             modelName = validModel,
@@ -351,15 +386,25 @@ class SettingsDataStore(private val context: Context) {
             dailyExportClaimedToday = if (isSameDay) (prefs[keyDailyExportClaimed] ?: false) else false,
             redeemedCodes = prefs[keyRedeemedCodes].orEmpty(),
             userName = prefs[keyUserName]?.takeIf { it.isNotBlank() } ?: "Pengguna Velvet",
-            userBio = prefs[keyUserBio] ?: "Mencari teman ngobrol hangat & cerita roleplay seru.",
+            userBio = keyBioOrDefault(prefs),
             userAvatarPath = prefs[keyUserAvatarPath],
             userAccountId = if (ownerBypass) AppSettings.OWNER_ACCOUNT_ID else nonOwnerId,
             googleEmail = googleEmail,
             googleUid = googleUid,
             googlePhotoUrl = googlePhotoUrl,
-            isGoogleSignedIn = googleSignedIn && googleEmail != null
+            isGoogleSignedIn = googleSignedIn && googleEmail != null,
+            backendBaseUrl = backendBaseUrl,
+            authToken = authToken,
+            authProvider = authProvider,
+            accountUsername = accountUsername,
+            accountEmail = accountEmail,
+            ownedServerItems = ownedServerItems,
+            serverHistory = serverHistory
         )
     }
+
+    private fun keyBioOrDefault(prefs: Preferences): String =
+        prefs[keyUserBio] ?: "Mencari teman ngobrol hangat & cerita roleplay seru."
 
     suspend fun getSettingsOnce(): AppSettings = settingsFlow.first()
 
@@ -433,8 +478,11 @@ class SettingsDataStore(private val context: Context) {
         val pinBypass = prefs[keyOwnerBypass] == true
         val googleSignedIn = prefs[keyGoogleSignedIn] == true
         val googleEmail = prefs[keyGoogleEmail]?.trim().orEmpty()
+        val hasToken = prefs[keyAuthToken]?.isNotBlank() == true
+        val accountEmail = prefs[keyAccountEmail]?.trim().orEmpty()
         val isOwnerGoogle = googleSignedIn && googleEmail.equals(AppSettings.OWNER_EMAIL, ignoreCase = true)
-        return pinBypass || isOwnerGoogle
+        val isOwnerAccount = hasToken && accountEmail.equals(AppSettings.OWNER_EMAIL, ignoreCase = true)
+        return pinBypass || isOwnerGoogle || isOwnerAccount
     }
 
     private fun ensureGuestAccountId(prefs: androidx.datastore.preferences.core.MutablePreferences): String {
@@ -544,22 +592,141 @@ class SettingsDataStore(private val context: Context) {
         return isOwnerGoogle
     }
 
-    suspend fun clearGoogleSignInSession() {
+    suspend fun saveBackendBaseUrl(url: String) {
+        val clean = url.trim().trimEnd('/')
+        context.settingsDataStore.edit { prefs ->
+            if (clean.isEmpty()) {
+                prefs.remove(keyBackendBaseUrl)
+            } else {
+                prefs[keyBackendBaseUrl] = clean
+            }
+        }
+    }
+
+    suspend fun saveBackendAccountSession(
+        token: String,
+        snapshot: ServerAccountSnapshot
+    ) {
+        context.settingsDataStore.edit { prefs ->
+            ensureGuestAccountId(prefs)
+            prefs[keyAuthToken] = token.trim()
+            prefs[keyAuthProvider] = snapshot.authProvider
+            applySnapshotToPrefs(prefs, snapshot)
+        }
+    }
+
+    suspend fun applyServerAccountSnapshot(snapshot: ServerAccountSnapshot) {
+        context.settingsDataStore.edit { prefs ->
+            ensureGuestAccountId(prefs)
+            prefs[keyAuthProvider] = snapshot.authProvider
+            applySnapshotToPrefs(prefs, snapshot)
+        }
+    }
+
+    private fun applySnapshotToPrefs(
+        prefs: androidx.datastore.preferences.core.MutablePreferences,
+        snapshot: ServerAccountSnapshot
+    ) {
+        val cleanAccountId = snapshot.accountId.trim().ifBlank { ensureGuestAccountId(prefs) }
+        prefs[keyUserAccountId] = cleanAccountId
+        if (!snapshot.username.isNullOrBlank()) {
+            prefs[keyAccountUsername] = snapshot.username
+        } else {
+            prefs.remove(keyAccountUsername)
+        }
+        if (!snapshot.email.isNullOrBlank()) {
+            prefs[keyAccountEmail] = snapshot.email
+        } else {
+            prefs.remove(keyAccountEmail)
+        }
+
+        if (snapshot.authProvider.equals("google", ignoreCase = true) && !snapshot.email.isNullOrBlank()) {
+            prefs[keyGoogleSignedIn] = true
+            prefs[keyGoogleEmail] = snapshot.email
+            if (!snapshot.photoUrl.isNullOrBlank()) {
+                prefs[keyGooglePhotoUrl] = snapshot.photoUrl
+            }
+        } else if (!snapshot.authProvider.equals("google", ignoreCase = true)) {
+            prefs[keyGoogleSignedIn] = false
+            prefs.remove(keyGoogleUid)
+            prefs.remove(keyGoogleEmail)
+            prefs.remove(keyGooglePhotoUrl)
+        }
+
+        val currentName = prefs[keyUserName]?.trim().orEmpty()
+        val serverName = snapshot.displayName ?: snapshot.username
+        if (!serverName.isNullOrBlank() && (currentName.isEmpty() || currentName == "Pengguna Velvet")) {
+            prefs[keyUserName] = serverName.take(32)
+        }
+
         val now = System.currentTimeMillis()
+        val isOwner = snapshot.vipOwner ||
+            snapshot.accountId.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true) ||
+            snapshot.email.equals(AppSettings.OWNER_EMAIL, ignoreCase = true)
+
+        prefs[keyOwnerBypass] = isOwner
+        prefs[keyVipUnlocked] = isOwner || snapshot.unlimitedDiamonds || snapshot.featuresUnlocked
+        prefs[keyDiamondBalance] = if (isOwner) {
+            maxOf(snapshot.balance, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
+        } else {
+            snapshot.balance.coerceAtLeast(0)
+        }
+
+        val activeAdultPass = isOwner ||
+            snapshot.unlimitedDiamonds ||
+            (snapshot.adultModePurchased && snapshot.adultModeExpiresAtMillis > now)
+        prefs[keyAdultModePurchased] = activeAdultPass
+        prefs[keyAdultModeExpiresAt] = if (isOwner) 0L else snapshot.adultModeExpiresAtMillis
+        if (activeAdultPass) {
+            prefs[keyAgeVerified] = true
+            if (isOwner && prefs[keyAdultMode] == null) {
+                prefs[keyAdultMode] = true
+            }
+        } else {
+            prefs[keyAdultMode] = false
+        }
+
+        if (isOwner || snapshot.unlimitedDiamonds) {
+            prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
+            prefs[keyEnergyCooldownUntil] = 0L
+        }
+
+        prefs[keyRedeemedCodes] = snapshot.redeemedCodes
+        prefs[keyOwnedServerItems] = snapshot.ownedItems
+        prefs[keyDiamondHistoryJson] = snapshot.rawHistoryJson
+
+        val today = DiamondEconomy.todayDateKey()
+        resetDayIfNeeded(prefs, today)
+        if (snapshot.dailyMissions.loginClaimed) prefs[keyDailyLoginClaimed] = true
+        if (snapshot.dailyMissions.chatClaimed) prefs[keyDailyChatClaimed] = true
+        if (snapshot.dailyMissions.exportClaimed) prefs[keyDailyExportClaimed] = true
+    }
+
+    suspend fun clearGoogleSignInSession() {
+        clearAccountSession()
+    }
+
+    suspend fun clearAccountSession() {
         context.settingsDataStore.edit { prefs ->
             val guestId = ensureGuestAccountId(prefs)
             prefs[keyGoogleSignedIn] = false
             prefs.remove(keyGoogleUid)
             prefs.remove(keyGoogleEmail)
             prefs.remove(keyGooglePhotoUrl)
+            prefs.remove(keyAuthToken)
+            prefs.remove(keyAuthProvider)
+            prefs.remove(keyAccountUsername)
+            prefs.remove(keyAccountEmail)
+            prefs.remove(keyOwnedServerItems)
+            prefs.remove(keyDiamondHistoryJson)
+            prefs[keyRedeemedCodes] = emptySet()
+            prefs[keyDiamondBalance] = 0
             prefs[keyOwnerBypass] = false
             prefs[keyVipUnlocked] = false
+            prefs[keyAdultMode] = false
+            prefs[keyAdultModePurchased] = false
+            prefs[keyAdultModeExpiresAt] = 0L
             prefs[keyUserAccountId] = guestId
-            val has30DayPass = (prefs[keyAdultModeExpiresAt] ?: 0L) > now
-            if (!has30DayPass) {
-                prefs[keyAdultMode] = false
-                prefs[keyAdultModePurchased] = false
-            }
         }
     }
 
@@ -815,6 +982,13 @@ class SettingsDataStore(private val context: Context) {
             )
         } else {
             Result.success(finalBalance)
+        }
+    }
+
+    suspend fun resetSessionEnergyAfterPaidSkip() {
+        context.settingsDataStore.edit { prefs ->
+            prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
+            prefs[keyEnergyCooldownUntil] = 0L
         }
     }
 

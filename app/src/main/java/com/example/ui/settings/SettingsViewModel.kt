@@ -32,7 +32,13 @@ data class SettingsUiState(
     val isCheckingIdPhoto: Boolean = false,
     val statusMessage: String? = null,
     val isStatusSuccess: Boolean = false,
-    val adultUnlockError: String? = null
+    val adultUnlockError: String? = null,
+    val savedBackendUrl: String = AppSettings.DEFAULT_BACKEND_URL,
+    val backendUrlInput: String = AppSettings.DEFAULT_BACKEND_URL,
+    val isBackendSynced: Boolean = false,
+    val isSyncingBackend: Boolean = false,
+    val backendStatusMessage: String? = null,
+    val isBackendStatusSuccess: Boolean = false
 )
 
 class SettingsViewModel(
@@ -60,7 +66,10 @@ class SettingsViewModel(
                     adultModeExpiresAtMillis = initial.adultModeExpiresAtMillis,
                     isVipUnlocked = initial.isVipUnlocked,
                     isOwnerBypass = initial.isOwnerBypass,
-                    diamondBalance = initial.diamondBalance
+                    diamondBalance = initial.diamondBalance,
+                    savedBackendUrl = initial.backendBaseUrl,
+                    backendUrlInput = initial.backendBaseUrl,
+                    isBackendSynced = initial.isBackendSynced
                 )
             }
             repository.settingsFlow.collect { latest ->
@@ -77,7 +86,9 @@ class SettingsViewModel(
                         adultModeExpiresAtMillis = latest.adultModeExpiresAtMillis,
                         isVipUnlocked = latest.isVipUnlocked,
                         isOwnerBypass = latest.isOwnerBypass,
-                        diamondBalance = latest.diamondBalance
+                        diamondBalance = latest.diamondBalance,
+                        savedBackendUrl = latest.backendBaseUrl,
+                        isBackendSynced = latest.isBackendSynced
                     )
                 }
             }
@@ -303,6 +314,66 @@ class SettingsViewModel(
     fun onTemperatureChange(value: Float) {
         viewModelScope.launch {
             repository.saveTemperature(value)
+        }
+    }
+
+    fun onBackendUrlInputChange(value: String) {
+        _uiState.update { it.copy(backendUrlInput = value, backendStatusMessage = null) }
+    }
+
+    fun saveBackendUrl() {
+        val raw = _uiState.value.backendUrlInput.trim().trimEnd('/')
+        if (raw.isNotEmpty() && !raw.startsWith("https://", ignoreCase = true) &&
+            !raw.startsWith("http://10.0.2.2", ignoreCase = true) &&
+            !raw.startsWith("http://127.0.0.1", ignoreCase = true) &&
+            !raw.startsWith("http://localhost", ignoreCase = true)
+        ) {
+            _uiState.update {
+                it.copy(
+                    backendStatusMessage = "URL server publik wajib memakai HTTPS (kecuali localhost / 10.0.2.2).",
+                    isBackendStatusSuccess = false
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            repository.saveBackendBaseUrl(raw)
+            val resolved = raw.ifBlank { AppSettings.DEFAULT_BACKEND_URL }
+            _uiState.update {
+                it.copy(
+                    backendUrlInput = resolved,
+                    backendStatusMessage = "URL server akun disimpan: $resolved",
+                    isBackendStatusSuccess = true
+                )
+            }
+        }
+    }
+
+    fun syncAccountNow() {
+        if (_uiState.value.isSyncingBackend) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncingBackend = true, backendStatusMessage = null) }
+            val result = repository.refreshAccountStateFromServer()
+            result.fold(
+                onSuccess = { snapshot ->
+                    _uiState.update {
+                        it.copy(
+                            isSyncingBackend = false,
+                            backendStatusMessage = "Tersinkron! Akun ${snapshot.accountId} • Saldo ${snapshot.balance} 💎.",
+                            isBackendStatusSuccess = true
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSyncingBackend = false,
+                            backendStatusMessage = err.message ?: "Gagal menghubungi server akun.",
+                            isBackendStatusSuccess = false
+                        )
+                    }
+                }
+            )
         }
     }
 

@@ -10,6 +10,8 @@ const __dirname = path.dirname(__filename);
 const port = Number(process.env.PORT || 3000);
 const webhookToken = process.env.TRAKTEER_WEBHOOK_TOKEN || '';
 const adminSecret = process.env.ADMIN_SECRET || '';
+const sessionSecret = process.env.SESSION_SECRET || '';
+const googleClientId = process.env.GOOGLE_WEB_CLIENT_ID || '';
 const dataDir = process.env.LEDGER_DATA_DIR
   ? path.resolve(process.env.LEDGER_DATA_DIR)
   : path.resolve(__dirname, '..', 'data');
@@ -23,6 +25,8 @@ const server = http.createServer(
   createAppHandler({
     webhookToken,
     adminSecret,
+    sessionSecret,
+    googleClientId,
     store
   })
 );

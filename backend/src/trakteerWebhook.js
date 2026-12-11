@@ -1,5 +1,9 @@
 import crypto from 'node:crypto';
 import {
+  createSessionSigner,
+  verifyGoogleIdTokenWithGoogle
+} from './auth.js';
+import {
   normalizeAccountId,
   normalizeEmail,
   normalizeUsername
@@ -209,6 +213,15 @@ function parseTargetIdentifiers(body) {
   return { ok: true, accountId, username, email };
 }
 
+function extractBearerToken(req) {
+  const rawAuth = req.headers.authorization;
+  const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
+  if (typeof authHeader !== 'string' || !/^Bearer\s+/i.test(authHeader)) {
+    return null;
+  }
+  return authHeader.replace(/^Bearer\s+/i, '').trim();
+}
+
 function sendJson(res, statusCode, payload) {
   const serialized = JSON.stringify(payload);
   res.writeHead(statusCode, {
@@ -260,10 +273,19 @@ function readJsonBody(req) {
   });
 }
 
-export function createAppHandler({ webhookToken, adminSecret = '', store }) {
+export function createAppHandler({
+  webhookToken,
+  adminSecret = '',
+  sessionSecret = '',
+  googleClientId = '',
+  verifyGoogleIdToken = verifyGoogleIdTokenWithGoogle,
+  store
+}) {
   if (!store || typeof store.creditTransactionOnce !== 'function') {
     throw new Error('A valid store with creditTransactionOnce is required');
   }
+
+  const signer = createSessionSigner(sessionSecret);
 
   return async function handleRequest(req, res) {
     const parsedUrl = new URL(req.url || '/', 'http://localhost');
@@ -273,7 +295,207 @@ export function createAppHandler({ webhookToken, adminSecret = '', store }) {
       return sendJson(res, 200, { ok: true, service: 'velvetchat-backend' });
     }
 
-    // 1. Trakteer Incoming Webhook
+    // 1. Auth Routes (No Firebase)
+    if (req.method === 'POST' && urlPath === '/api/auth/register') {
+      let rawBody;
+      try {
+        rawBody = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, err?.status || 400, { ok: false, code: err?.code || 'INVALID_BODY', error: err?.message });
+      }
+      if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+        return sendJson(res, 400, { ok: false, code: 'INVALID_PAYLOAD', error: 'Payload must be a JSON object.' });
+      }
+      const reg = await store.registerPasswordAccount({
+        email: typeof rawBody.email === 'string' ? rawBody.email : null,
+        username: typeof rawBody.username === 'string' ? rawBody.username : null,
+        password: rawBody.password,
+        displayName: typeof rawBody.displayName === 'string' ? rawBody.displayName : null
+      });
+      if (!reg.ok) {
+        return sendJson(res, reg.status, { ok: false, code: reg.code, error: reg.error });
+      }
+      const token = signer.signToken({
+        accountKey: reg.key,
+        accountId: reg.account.accountId,
+        provider: 'password'
+      });
+      return sendJson(res, 201, { ok: true, token, account: reg.account });
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/auth/login') {
+      let rawBody;
+      try {
+        rawBody = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, err?.status || 400, { ok: false, code: err?.code || 'INVALID_BODY', error: err?.message });
+      }
+      if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+        return sendJson(res, 400, { ok: false, code: 'INVALID_PAYLOAD', error: 'Payload must be a JSON object.' });
+      }
+      const auth = await store.authenticatePasswordAccount({
+        identifier: typeof rawBody.identifier === 'string' ? rawBody.identifier : '',
+        password: typeof rawBody.password === 'string' ? rawBody.password : ''
+      });
+      if (!auth.ok) {
+        return sendJson(res, auth.status, { ok: false, code: auth.code, error: auth.error });
+      }
+      const token = signer.signToken({
+        accountKey: auth.key,
+        accountId: auth.account.accountId,
+        provider: 'password'
+      });
+      return sendJson(res, 200, { ok: true, token, account: auth.account });
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/auth/google') {
+      let rawBody;
+      try {
+        rawBody = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, err?.status || 400, { ok: false, code: err?.code || 'INVALID_BODY', error: err?.message });
+      }
+      if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+        return sendJson(res, 400, { ok: false, code: 'INVALID_PAYLOAD', error: 'Payload must be a JSON object.' });
+      }
+      try {
+        const claims = await verifyGoogleIdToken(rawBody.idToken, googleClientId);
+        const linked = await store.upsertGoogleAccount(claims);
+        const token = signer.signToken({
+          accountKey: linked.key,
+          accountId: linked.account.accountId,
+          provider: 'google'
+        });
+        return sendJson(res, 200, { ok: true, token, account: linked.account });
+      } catch (err) {
+        const status = err && typeof err.status === 'number' ? err.status : 401;
+        return sendJson(res, status, {
+          ok: false,
+          code: err?.code || 'GOOGLE_AUTH_FAILED',
+          error: err?.message || 'Google authentication failed.'
+        });
+      }
+    }
+
+    // 2. Authenticated Account State, Redeem, Gift, Spend & Missions
+    if (
+      urlPath === '/api/account/state' ||
+      urlPath === '/api/account/redeem' ||
+      urlPath === '/api/account/gift' ||
+      urlPath === '/api/account/spend' ||
+      urlPath === '/api/account/mission'
+    ) {
+      const bearer = extractBearerToken(req);
+      const session = signer.verifyToken(bearer);
+      if (!session) {
+        return sendJson(res, 401, {
+          ok: false,
+          code: 'UNAUTHORIZED',
+          error: 'Valid Bearer session token is required.'
+        });
+      }
+
+      if (req.method === 'GET' && urlPath === '/api/account/state') {
+        const account = await store.getAccountByKey(session.sub);
+        if (!account) {
+          return sendJson(res, 404, { ok: false, code: 'ACCOUNT_NOT_FOUND', error: 'Account not found.' });
+        }
+        return sendJson(res, 200, { ok: true, account });
+      }
+
+      if (req.method !== 'POST') {
+        return sendJson(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED', error: 'Method not allowed.' });
+      }
+
+      let rawBody;
+      try {
+        rawBody = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, err?.status || 400, { ok: false, code: err?.code || 'INVALID_BODY', error: err?.message });
+      }
+      if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+        return sendJson(res, 400, { ok: false, code: 'INVALID_PAYLOAD', error: 'Payload must be a JSON object.' });
+      }
+
+      if (urlPath === '/api/account/redeem') {
+        const resRedeem = await store.redeemCodeForAccount({
+          accountKey: session.sub,
+          rawCode: rawBody.code
+        });
+        if (!resRedeem.ok) {
+          return sendJson(res, resRedeem.status, { ok: false, code: resRedeem.code, error: resRedeem.error });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          code: resRedeem.code,
+          reward: resRedeem.reward,
+          account: resRedeem.account
+        });
+      }
+
+      if (urlPath === '/api/account/gift') {
+        const amount = Number(rawBody.amount);
+        const resGift = await store.createGiftForAccount({
+          accountKey: session.sub,
+          amount
+        });
+        if (!resGift.ok) {
+          return sendJson(res, resGift.status, { ok: false, code: resGift.code, error: resGift.error });
+        }
+        return sendJson(res, 200, { ok: true, gift: resGift.gift, account: resGift.account });
+      }
+
+      if (urlPath === '/api/account/spend') {
+        const amount = Number(rawBody.amount);
+        if (!Number.isInteger(amount) || amount < 0 || amount > MAX_ADMIN_GRANT_AMOUNT) {
+          return sendJson(res, 400, {
+            ok: false,
+            code: 'INVALID_DIAMOND_AMOUNT',
+            error: 'amount must be a non-negative integer.'
+          });
+        }
+        const spendRes = await store.spendDiamonds({
+          accountId: session.aid,
+          amount,
+          itemKey: typeof rawBody.itemKey === 'string' ? rawBody.itemKey : null,
+          actionLabel: typeof rawBody.actionLabel === 'string' ? rawBody.actionLabel : 'Item VelvetChat'
+        });
+        if (!spendRes.ok) {
+          return sendJson(res, 402, {
+            ok: false,
+            code: 'INSUFFICIENT_DIAMONDS',
+            error: `Diamond tidak cukup (butuh ${amount} Diamond, saldo ${spendRes.balance}).`,
+            balance: spendRes.balance,
+            account: spendRes.account
+          });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          freeForVip: spendRes.freeForVip,
+          costPaid: spendRes.costPaid,
+          balance: spendRes.balance,
+          unlimited: spendRes.unlimited,
+          account: spendRes.account
+        });
+      }
+
+      if (urlPath === '/api/account/mission') {
+        const missionRes = await store.claimMissionForAccount({
+          accountKey: session.sub,
+          missionType: typeof rawBody.missionType === 'string' ? rawBody.missionType.trim() : ''
+        });
+        if (!missionRes.ok) {
+          return sendJson(res, missionRes.status, { ok: false, code: missionRes.code, error: missionRes.error });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          reward: missionRes.reward,
+          account: missionRes.account
+        });
+      }
+    }
+
+    // 3. Trakteer Incoming Webhook
     const isWebhookRoute =
       req.method === 'POST' &&
       (urlPath === '/api/webhooks/trakteer' || urlPath === '/webhooks/trakteer' || urlPath === '/webhook/trakteer');
@@ -347,7 +569,7 @@ export function createAppHandler({ webhookToken, adminSecret = '', store }) {
       }
     }
 
-    // 2. Hidden Admin / Owner VIP & Direct Diamond Grant Routes (Protected by ADMIN_SECRET)
+    // 4. Hidden Admin / Owner VIP & Direct Diamond Grant Routes (Protected by ADMIN_SECRET)
     const isAdminGrantRoute =
       req.method === 'POST' &&
       (urlPath === '/api/internal/admin/diamonds/grant' || urlPath === '/api/admin/diamonds/grant');
