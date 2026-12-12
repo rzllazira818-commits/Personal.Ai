@@ -630,9 +630,7 @@ fun ChatScreen(
                     }
                     AssistChip(
                         onClick = {
-                            if (isCooldownActive) {
-                                viewModel.openEnergyCooldownModal()
-                            } else if (!uiState.isOwnerAccount && uiState.sessionEnergyRemaining <= 3) {
+                            if (isCooldownActive || uiState.sessionEnergyRemaining <= 0 || (!uiState.isOwnerAccount && uiState.sessionEnergyRemaining <= 3)) {
                                 viewModel.openEnergyCooldownModal()
                             }
                         },
