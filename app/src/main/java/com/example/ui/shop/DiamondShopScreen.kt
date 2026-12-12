@@ -658,10 +658,12 @@ fun DiamondShopScreen(
                 // Create Gift Code Card (Buat Kode Gift)
                 CreateGiftCodeCard(
                     selectedNominal = uiState.selectedGiftNominal,
+                    customCodeInput = uiState.customGiftCodeInput,
                     diamondBalance = uiState.diamondBalance,
                     isCreatingGift = uiState.isCreatingGift,
                     giftCodes = uiState.giftCodes,
                     onSelectNominal = viewModel::selectGiftNominal,
+                    onCustomCodeChange = viewModel::onCustomGiftCodeChange,
                     onCreateGift = viewModel::createGiftCode,
                     onCopyCode = { code ->
                         clipboardManager.setText(AnnotatedString(code))
@@ -695,10 +697,12 @@ fun DiamondShopScreen(
 @Composable
 private fun CreateGiftCodeCard(
     selectedNominal: Int,
+    customCodeInput: String,
     diamondBalance: Int,
     isCreatingGift: Boolean,
     giftCodes: List<GiftCodeEntity>,
     onSelectNominal: (Int) -> Unit,
+    onCustomCodeChange: (String) -> Unit,
     onCreateGift: () -> Unit,
     onCopyCode: (String) -> Unit,
     onShareCode: (GiftCodeEntity) -> Unit
@@ -729,8 +733,14 @@ private fun CreateGiftCodeCard(
             }
 
             Text(
-                text = "Bagikan Diamond milikmu sebagai Kode Gift (GIFT-XXXXX). Saldo terpotong langsung saat dibuat, berlaku 7 hari, dan hanya bisa diklaim 1 kali.",
+                text = "Bagikan Diamond milikmu ke teman. Tulis kode sendiri sesukamu atau biarkan kosong agar dibuat otomatis. Saldo terpotong langsung saat dibuat, berlaku 7 hari, dan hanya bisa diklaim 1 kali.",
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Text(
+                text = "Pilih Jumlah Diamond",
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
@@ -755,6 +765,33 @@ private fun CreateGiftCodeCard(
                 }
             }
 
+            OutlinedTextField(
+                value = customCodeInput,
+                onValueChange = onCustomCodeChange,
+                label = { Text("Tulis Kode Gift Sendiri (Opsional)") },
+                placeholder = { Text("Misal: KADO-SPESIAL, VELVET50") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                ),
+                supportingText = {
+                    Text(
+                        if (customCodeInput.isBlank()) {
+                            "Kosongkan jika ingin kode acak otomatis (GIFT-XXXXX)."
+                        } else {
+                            "Kode kustom: ${customCodeInput.uppercase()}"
+                        }
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("custom_gift_code_input")
+            )
+
             Button(
                 onClick = onCreateGift,
                 enabled = canAfford && !isCreatingGift,
@@ -771,10 +808,12 @@ private fun CreateGiftCodeCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    if (canAfford) {
-                        "Buat Kode Gift ($selectedNominal 💎)"
-                    } else {
+                    if (!canAfford) {
                         "Saldo Kurang (Butuh $selectedNominal 💎)"
+                    } else if (customCodeInput.isNotBlank()) {
+                        "Buat Kode: ${customCodeInput.uppercase()} ($selectedNominal 💎)"
+                    } else {
+                        "Buat Kode Gift Acak ($selectedNominal 💎)"
                     }
                 )
             }

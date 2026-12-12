@@ -1,5 +1,6 @@
 package com.example.ui.chat
 
+import android.app.Activity
 import android.net.Uri
 import android.widget.MediaController
 import android.widget.VideoView
@@ -1294,8 +1295,9 @@ fun ChatScreen(
         )
     }
 
-    // Session Energy Cooldown Modal (30m cooldown or Skip with 15 Diamonds; no external ads)
-    if (uiState.showEnergyCooldownModal) {
+    // Session Energy Cooldown Modal with AdMob Rewarded Ad (+15 Energy) and Diamond Skip
+    if (uiState.showEnergyCooldownModal && !uiState.isOwnerAccount) {
+        val activity = context as? Activity
         val targetUntil = uiState.energyCooldownUntilMillis
         val remMillis = when {
             targetUntil > nowMillis -> targetUntil - nowMillis
@@ -1309,45 +1311,89 @@ fun ChatScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             icon = {
                 Icon(
-                    imageVector = Icons.Rounded.HourglassTop,
+                    imageVector = Icons.Rounded.Bolt,
                     contentDescription = null,
-                    tint = Color(0xFFF472B6),
+                    tint = Color(0xFF34D399),
                     modifier = Modifier.size(32.dp)
                 )
             },
             title = {
-                Text("Energi Obrolan Sesi Habis")
+                Text("Isi Ulang Energi Chat")
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "Kamu telah mencapai batas ${DiamondEconomy.MAX_SESSION_ENERGY} pesan untuk sesi ini. Energi akan pulih penuh secara otomatis dalam:",
+                        text = if (remMillis > 0L) {
+                            "Energi sesi kamu telah habis (15/15 pesan). Pulih otomatis dalam:"
+                        } else {
+                            "Sisa energi chat kamu tinggal ${uiState.sessionEnergyRemaining} pesan. Tonton iklan reward atau gunakan Diamond agar obrolan terus berlanjut!"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, Color(0x66F472B6)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+
+                    if (remMillis > 0L) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, Color(0x66F472B6)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = formatCountdownMmSs(remMillis),
-                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color(0xFFF472B6),
-                                modifier = Modifier.testTag("energy_cooldown_countdown_text")
-                            )
-                            Text(
-                                text = "Jeda istirahat 30 menit",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Column(
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = formatCountdownMmSs(remMillis),
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color(0xFFF472B6),
+                                    modifier = Modifier.testTag("energy_cooldown_countdown_text")
+                                )
+                                Text(
+                                    text = "Jeda istirahat 30 menit",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
+
+                    // Tombol Tonton Iklan Rewarded (+15 Energi)
+                    Button(
+                        onClick = {
+                            if (activity != null) {
+                                com.example.ads.RewardedAdManager.showRewardedAd(
+                                    activity = activity,
+                                    onRewardEarned = { amount ->
+                                        viewModel.onRewardedAdWatched(amount)
+                                    },
+                                    onAdFailedOrDismissed = { reason ->
+                                        viewModel.onRewardedAdDismissedOrFailed(reason)
+                                    }
+                                )
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF10B981),
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("watch_rewarded_ad_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Tonton Iklan (+15 ⚡ Energi Gratis)",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
                     Text(
                         text = "Atau lewati waktu tunggu sekarang menggunakan ${DiamondEconomy.COST_SKIP_COOLDOWN} Diamond (saldo kamu: ${DiamondEconomy.formatDiamonds(uiState.diamondBalance)} 💎).",
                         style = MaterialTheme.typography.bodySmall,
@@ -1386,7 +1432,7 @@ fun ChatScreen(
                     onClick = viewModel::dismissEnergyCooldownModal,
                     modifier = Modifier.testTag("energy_wait_button")
                 ) {
-                    Text("Tunggu")
+                    Text("Tutup")
                 }
             }
         )

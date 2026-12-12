@@ -383,7 +383,8 @@ export function createAppHandler({
       urlPath === '/api/account/redeem' ||
       urlPath === '/api/account/gift' ||
       urlPath === '/api/account/spend' ||
-      urlPath === '/api/account/mission'
+      urlPath === '/api/account/mission' ||
+      urlPath === '/api/account/transfer'
     ) {
       const bearer = extractBearerToken(req);
       const session = signer.verifyToken(bearer);
@@ -435,9 +436,11 @@ export function createAppHandler({
 
       if (urlPath === '/api/account/gift') {
         const amount = Number(rawBody.amount);
+        const customCode = typeof rawBody.code === 'string' ? rawBody.code : (typeof rawBody.customCode === 'string' ? rawBody.customCode : null);
         const resGift = await store.createGiftForAccount({
           accountKey: session.sub,
-          amount
+          amount,
+          customCode
         });
         if (!resGift.ok) {
           return sendJson(res, resGift.status, { ok: false, code: resGift.code, error: resGift.error });
@@ -493,6 +496,75 @@ export function createAppHandler({
           account: missionRes.account
         });
       }
+
+      if (urlPath === '/api/account/transfer') {
+        const amount = Number(rawBody.amount);
+        const targetAccountId = typeof rawBody.targetAccountId === 'string'
+          ? rawBody.targetAccountId
+          : (typeof rawBody.accountId === 'string' ? rawBody.accountId : null);
+        const message = typeof rawBody.message === 'string' ? rawBody.message : null;
+        const resTransfer = await store.transferDiamondsToAccount({
+          senderKey: session.sub,
+          targetAccountId,
+          amount,
+          message
+        });
+        if (!resTransfer.ok) {
+          return sendJson(res, resTransfer.status, { ok: false, code: resTransfer.code, error: resTransfer.error });
+        }
+        return sendJson(res, 200, resTransfer);
+      }
+    }
+
+    // 2.5 Creator Profile, Search & Subscribe Routes
+    if (urlPath === '/api/creator/profile' && req.method === 'GET') {
+      const bearer = extractBearerToken(req);
+      const session = bearer ? signer.verifyToken(bearer) : null;
+      const accountId = parsedUrl.searchParams.get('accountId') || parsedUrl.searchParams.get('id');
+      if (!accountId) {
+        return sendJson(res, 400, { ok: false, code: 'MISSING_ACCOUNT_ID', error: 'accountId query param is required.' });
+      }
+      const profile = await store.getCreatorProfile({ accountId, viewerAccountId: session?.aid || null });
+      if (!profile) {
+        return sendJson(res, 404, { ok: false, code: 'CREATOR_NOT_FOUND', error: `Kreator "${accountId}" tidak ditemukan.` });
+      }
+      return sendJson(res, 200, { ok: true, creator: profile });
+    }
+
+    if (urlPath === '/api/creator/search' && req.method === 'GET') {
+      const bearer = extractBearerToken(req);
+      const session = bearer ? signer.verifyToken(bearer) : null;
+      const query = parsedUrl.searchParams.get('query') || parsedUrl.searchParams.get('q') || '';
+      const creators = await store.searchCreatorProfiles({ query, viewerAccountId: session?.aid || null });
+      return sendJson(res, 200, { ok: true, query, creators });
+    }
+
+    if (urlPath === '/api/creator/subscribe' && req.method === 'POST') {
+      const bearer = extractBearerToken(req);
+      const session = signer.verifyToken(bearer);
+      if (!session) {
+        return sendJson(res, 401, { ok: false, code: 'UNAUTHORIZED', error: 'Valid Bearer session token is required.' });
+      }
+      let rawBody;
+      try {
+        rawBody = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, err?.status || 400, { ok: false, code: err?.code || 'INVALID_BODY', error: err?.message });
+      }
+      const targetAccountId = typeof rawBody?.targetAccountId === 'string'
+        ? rawBody.targetAccountId
+        : (typeof rawBody?.accountId === 'string' ? rawBody.accountId : null);
+      if (!targetAccountId) {
+        return sendJson(res, 400, { ok: false, code: 'MISSING_TARGET_ACCOUNT', error: 'targetAccountId is required.' });
+      }
+      const subRes = await store.toggleCreatorSubscription({
+        subscriberKey: session.sub,
+        targetAccountId
+      });
+      if (!subRes.ok) {
+        return sendJson(res, subRes.status, { ok: false, code: subRes.code, error: subRes.error });
+      }
+      return sendJson(res, 200, subRes);
     }
 
     // 3. Trakteer Incoming Webhook

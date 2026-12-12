@@ -398,6 +398,26 @@ class ChatViewModel(
         }
     }
 
+    fun onRewardedAdWatched(earnedAmount: Int = 15) {
+        viewModelScope.launch {
+            val updated = repository.refillEnergyWithRewardedAd(earnedAmount)
+            showEnergyCooldownModalFlow.value = false
+            _events.emit(
+                ChatEvent.ShowSnackbar(
+                    "Iklan selesai ditonton! +$earnedAmount Energi berhasil diisi ulang ($updated/${DiamondEconomy.MAX_SESSION_ENERGY})."
+                )
+            )
+        }
+    }
+
+    fun onRewardedAdDismissedOrFailed(reason: String?) {
+        viewModelScope.launch {
+            if (!reason.isNullOrBlank()) {
+                _events.emit(ChatEvent.ShowSnackbar(reason))
+            }
+        }
+    }
+
     fun setReplyStyle(style: ReplyStyle) {
         viewModelScope.launch {
             repository.saveReplyStyle(style)

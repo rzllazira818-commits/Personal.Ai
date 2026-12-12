@@ -228,8 +228,8 @@ class PersonaRepository(
             exp = existing?.exp ?: 0,
             level = existing?.level ?: 1,
             gachaTickets = existing?.gachaTickets ?: 3,
-            phoneStateJson = if (promptUnchanged) existing?.phoneStateJson else null,
-            phoneSummary = if (promptUnchanged) existing?.phoneSummary else null,
+            phoneStateJson = existing?.phoneStateJson,
+            phoneSummary = existing?.phoneSummary,
             isPublic = isPublic ?: existing?.isPublic ?: false,
             createdAt = existing?.createdAt ?: now,
             updatedAt = now
@@ -1281,6 +1281,10 @@ class PersonaRepository(
         return settingsDataStore.skipEnergyCooldownWithDiamonds()
     }
 
+    suspend fun refillEnergyWithRewardedAd(amount: Int = 15): Int {
+        return settingsDataStore.addRewardedEnergy(amount)
+    }
+
     suspend fun saveUserProfile(name: String, bio: String, avatarPath: String?) {
         val oldPath = settingsDataStore.getSettingsOnce().userAvatarPath
         if (!oldPath.isNullOrBlank() && oldPath != avatarPath) {
@@ -1382,18 +1386,31 @@ class PersonaRepository(
         return settingsDataStore.claimDailyExportMission()
     }
 
-    suspend fun createGiftCode(amount: Int): Result<GiftCodeEntity> {
-        if (amount !in DiamondEconomy.GIFT_NOMINAL_OPTIONS) {
-            return Result.failure(IllegalArgumentException("Nominal gift harus 25, 50, atau 100 Diamond."))
+    suspend fun createGiftCode(amount: Int, customCode: String? = null): Result<GiftCodeEntity> {
+        if (amount <= 0) {
+            return Result.failure(IllegalArgumentException("Nominal gift harus lebih dari 0 Diamond."))
         }
+        val cleanCustom = customCode?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotBlank() }
+        if (cleanCustom != null) {
+            if (cleanCustom.length < 3 || cleanCustom.length > 32 || !cleanCustom.matches(Regex("^[A-Z0-9_-]+$"))) {
+                return Result.failure(IllegalArgumentException("Kode gift kustom harus 3-32 karakter huruf, angka, strip, atau garis bawah."))
+            }
+            if (giftCodeDao.getGiftCodeByCode(cleanCustom) != null) {
+                return Result.failure(IllegalStateException("Kode gift '$cleanCustom' sudah pernah dibuat. Silakan gunakan kode lain."))
+            }
+        }
+
         val settings = settingsDataStore.getSettingsOnce()
         val token = settings.authToken
-        if (!token.isNullOrBlank()) {
-            return velvetBackendApi.createGiftCode(
+        if (!token.isNullOrBlank() && !token.startsWith("owner_token_local")) {
+            val remoteRes = velvetBackendApi.createGiftCode(
                 baseUrl = settings.backendBaseUrl,
                 token = token,
-                amount = amount
-            ).mapCatching { resp ->
+                amount = amount,
+                customCode = cleanCustom
+            )
+            if (remoteRes.isSuccess) {
+                val resp = remoteRes.getOrThrow()
                 settingsDataStore.applyServerAccountSnapshot(resp.account)
                 val entity = GiftCodeEntity(
                     code = resp.code,
@@ -1405,29 +1422,41 @@ class PersonaRepository(
                     redeemedAt = null
                 )
                 giftCodeDao.insertGiftCode(entity)
-                entity
+                return Result.success(entity)
+            } else {
+                val err = remoteRes.exceptionOrNull()
+                if (err != null && err !is com.example.data.remote.BackendApiException) {
+                    // Jika bukan kesalahan format/duplikat dari backend, fallback ke lokal
+                } else if (err != null) {
+                    return Result.failure(err)
+                }
             }
         }
 
         val spendRes = settingsDataStore.spendDiamonds(
-            amount = amount,
-            actionLabel = "Buat Kode Gift $amount Diamond"
+            amount = if (settings.isOwnerAccount || settings.isVipUnlocked) 0 else amount,
+            actionLabel = "Buat Kode Gift ${cleanCustom ?: "$amount Diamond"}"
         )
         if (spendRes.isFailure) {
             return Result.failure(spendRes.exceptionOrNull()!!)
         }
 
-        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        var code: String
-        do {
-            val suffix = (1..5).map { alphabet[Random.nextInt(alphabet.length)] }.joinToString("")
-            code = "GIFT-$suffix"
-        } while (giftCodeDao.getGiftCodeByCode(code) != null)
+        val finalCode = if (cleanCustom != null) {
+            cleanCustom
+        } else {
+            val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            var code: String
+            do {
+                val suffix = (1..5).map { alphabet[Random.nextInt(alphabet.length)] }.joinToString("")
+                code = "GIFT-$suffix"
+            } while (giftCodeDao.getGiftCodeByCode(code) != null)
+            code
+        }
 
         val now = System.currentTimeMillis()
         val expiresAt = now + DiamondEconomy.GIFT_EXPIRY_MILLIS
         val entity = GiftCodeEntity(
-            code = code,
+            code = finalCode,
             amount = amount,
             createdByAccountId = settings.userAccountId,
             createdAt = now,
@@ -1462,30 +1491,31 @@ class PersonaRepository(
             }
         }
 
-        if (normalized.startsWith("GIFT-")) {
-            val gift = giftCodeDao.getGiftCodeByCode(normalized)
-                ?: return Result.failure(
-                    IllegalArgumentException("Kode gift \"$normalized\" tidak ditemukan atau tidak valid.")
-                )
-            if (gift.isRedeemed) {
+        val localGift = giftCodeDao.getGiftCodeByCode(normalized)
+        if (localGift != null) {
+            if (localGift.isRedeemed) {
                 return Result.failure(
                     IllegalStateException("Kode gift \"$normalized\" sudah pernah diklaim sebelumnya.")
                 )
             }
             val now = System.currentTimeMillis()
-            if (now > gift.expiresAt) {
+            if (now > localGift.expiresAt) {
                 return Result.failure(
                     IllegalStateException("Kode gift \"$normalized\" sudah kedaluwarsa dan tidak dapat digunakan lagi.")
                 )
             }
-            giftCodeDao.markGiftCodeRedeemed(gift.code, now)
-            val newBalance = settingsDataStore.addDiamonds(gift.amount)
+            giftCodeDao.markGiftCodeRedeemed(localGift.code, now)
+            val newBalance = settingsDataStore.addDiamonds(localGift.amount)
             return Result.success(
                 DiamondEconomy.RedeemOutcome.DiamondsAdded(
-                    code = gift.code,
-                    reward = gift.amount,
+                    code = localGift.code,
+                    reward = localGift.amount,
                     newBalance = newBalance
                 )
+            )
+        } else if (normalized.startsWith("GIFT-")) {
+            return Result.failure(
+                IllegalArgumentException("Kode gift \"$normalized\" tidak ditemukan atau tidak valid.")
             )
         }
 

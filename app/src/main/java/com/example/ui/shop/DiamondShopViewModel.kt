@@ -35,6 +35,7 @@ data class DiamondShopUiState(
     val adultModePurchased: Boolean = false,
     val isVipUnlocked: Boolean = false,
     val selectedGiftNominal: Int = 25,
+    val customGiftCodeInput: String = "",
     val isCreatingGift: Boolean = false,
     val giftCodes: List<GiftCodeEntity> = emptyList(),
     val ownedServerItems: Set<String> = emptySet(),
@@ -51,6 +52,7 @@ class DiamondShopViewModel(
     private val isRedeemingFlow = MutableStateFlow(false)
     private val redeemFeedbackFlow = MutableStateFlow<Pair<String, Boolean>?>(null)
     private val selectedGiftNominalFlow = MutableStateFlow(25)
+    private val customGiftCodeInputFlow = MutableStateFlow("")
     private val isCreatingGiftFlow = MutableStateFlow(false)
     private val isSyncingServerFlow = MutableStateFlow(false)
 
@@ -69,11 +71,12 @@ class DiamondShopViewModel(
 
     private val giftControlsFlow = combine(
         selectedGiftNominalFlow,
+        customGiftCodeInputFlow,
         isCreatingGiftFlow,
         repository.observeGiftCodes(),
         isSyncingServerFlow
-    ) { nominal, creating, codes, syncing ->
-        arrayOf<Any>(nominal, creating, codes, syncing)
+    ) { nominal, customCode, creating, codes, syncing ->
+        arrayOf<Any>(nominal, customCode, creating, codes, syncing)
     }
 
     val uiState: StateFlow<DiamondShopUiState> = combine(
@@ -89,7 +92,7 @@ class DiamondShopViewModel(
             userAccountId = settings.userAccountId,
             isOwnerAccount = settings.isOwnerAccount,
             isBackendSynced = settings.isBackendSynced,
-            isSyncingServer = giftArr[3] as Boolean,
+            isSyncingServer = giftArr[4] as Boolean,
             dailyLoginClaimed = settings.dailyLoginClaimedToday,
             dailyChatCount = settings.dailyChatCountToday,
             dailyChatClaimed = settings.dailyChatClaimedToday,
@@ -102,8 +105,9 @@ class DiamondShopViewModel(
             adultModePurchased = settings.adultModePurchased,
             isVipUnlocked = settings.isVipUnlocked,
             selectedGiftNominal = giftArr[0] as Int,
-            isCreatingGift = giftArr[1] as Boolean,
-            giftCodes = giftArr[2] as List<GiftCodeEntity>,
+            customGiftCodeInput = giftArr[1] as String,
+            isCreatingGift = giftArr[2] as Boolean,
+            giftCodes = giftArr[3] as List<GiftCodeEntity>,
             ownedServerItems = settings.ownedServerItems,
             serverHistory = settings.serverHistory
         )
@@ -141,15 +145,22 @@ class DiamondShopViewModel(
         }
     }
 
+    fun onCustomGiftCodeChange(value: String) {
+        val filtered = value.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(32)
+        customGiftCodeInputFlow.value = filtered
+    }
+
     fun createGiftCode() {
         if (isCreatingGiftFlow.value) return
         val amount = selectedGiftNominalFlow.value
+        val custom = customGiftCodeInputFlow.value.trim()
         viewModelScope.launch {
             isCreatingGiftFlow.value = true
-            val result = repository.createGiftCode(amount)
+            val result = repository.createGiftCode(amount, custom.takeIf { it.isNotBlank() })
             isCreatingGiftFlow.value = false
             result.fold(
                 onSuccess = { gift ->
+                    customGiftCodeInputFlow.value = ""
                     _snackbarEvents.emit("Kode Gift ${gift.code} (+${gift.amount} 💎) berhasil dibuat!")
                 },
                 onFailure = { err ->

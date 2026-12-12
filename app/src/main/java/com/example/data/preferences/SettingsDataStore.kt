@@ -1030,6 +1030,27 @@ class SettingsDataStore(private val context: Context) {
         }
     }
 
+    suspend fun addRewardedEnergy(amount: Int = 15): Int {
+        var resultEnergy = DiamondEconomy.MAX_SESSION_ENERGY
+        context.settingsDataStore.edit { prefs ->
+            syncOwnerPrefsIfMatched(prefs)
+            if (isOwnerPrefs(prefs) || (prefs[keyVipUnlocked] == true)) {
+                prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
+                prefs[keyEnergyCooldownUntil] = 0L
+                resultEnergy = DiamondEconomy.MAX_SESSION_ENERGY
+                return@edit
+            }
+            val current = prefs[keySessionEnergy] ?: DiamondEconomy.MAX_SESSION_ENERGY
+            val updated = (current + amount).coerceAtLeast(0)
+            prefs[keySessionEnergy] = updated
+            if (updated > 0) {
+                prefs[keyEnergyCooldownUntil] = 0L
+            }
+            resultEnergy = updated
+        }
+        return resultEnergy
+    }
+
     private fun resetDayIfNeeded(prefs: androidx.datastore.preferences.core.MutablePreferences, today: String) {
         if (prefs[keyMissionDate] != today) {
             prefs[keyMissionDate] = today

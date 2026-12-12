@@ -25,4 +25,9 @@ class PersonaApplication : Application() {
             avatarStorageHelper = AvatarStorageHelper(this)
         )
     }
+
+    override fun onCreate() {
+        super.onCreate()
+        com.example.ads.RewardedAdManager.initialize(this)
+    }
 }

@@ -405,12 +405,8 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             viewModel = editorVm,
                             onNavigateBack = { navController.popBackStack() },
                             onCharacterSaved = { savedId ->
-                                if (characterId == null) {
-                                    navController.navigate(AppRoutes.chat(savedId)) {
-                                        popUpTo(AppRoutes.HOME)
-                                    }
-                                } else {
-                                    navController.popBackStack()
+                                navController.navigate(AppRoutes.chat(savedId)) {
+                                    popUpTo(AppRoutes.HOME)
                                 }
                             }
                         )

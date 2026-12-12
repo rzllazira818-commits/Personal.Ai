@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import android.net.Uri
 import java.io.IOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
@@ -78,6 +79,57 @@ data class ServerSpendResponse(
 data class ServerMissionResponse(
     val reward: Int,
     val account: ServerAccountSnapshot
+)
+
+data class CreatorCharacterItem(
+    val id: String,
+    val name: String,
+    val tagline: String,
+    val viewsCount: Int,
+    val playsCount: Int,
+    val isPublic: Boolean
+)
+
+data class CreatorMomentItem(
+    val id: String,
+    val title: String,
+    val timeAgo: String,
+    val likesCount: Int
+)
+
+data class CreatorGroupItem(
+    val id: String,
+    val title: String,
+    val topic: String,
+    val membersCount: Int
+)
+
+data class CreatorProfileSnapshot(
+    val accountId: String,
+    val displayName: String,
+    val username: String?,
+    val bio: String,
+    val photoUrl: String?,
+    val vipOwner: Boolean,
+    val subscribersCount: Int,
+    val isSubscribed: Boolean,
+    val charactersCount: Int,
+    val characters: List<CreatorCharacterItem>,
+    val moments: List<CreatorMomentItem>,
+    val groups: List<CreatorGroupItem>
+)
+
+data class ServerTransferResponse(
+    val amount: Int,
+    val senderBalance: Int,
+    val recipientAccountId: String,
+    val recipientDisplayName: String,
+    val sender: ServerAccountSnapshot?
+)
+
+data class ServerSubscribeResponse(
+    val isSubscribed: Boolean,
+    val subscribersCount: Int
 )
 
 class BackendApiException(
@@ -184,9 +236,15 @@ class VelvetBackendApi(
     suspend fun createGiftCode(
         baseUrl: String,
         token: String,
-        amount: Int
+        amount: Int,
+        customCode: String? = null
     ): Result<ServerGiftResponse> = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply { put("amount", amount) }
+        val body = JSONObject().apply {
+            put("amount", amount)
+            if (!customCode.isNullOrBlank()) {
+                put("code", customCode.trim().uppercase())
+            }
+        }
         postJson(baseUrl, "/api/account/gift", body, bearerToken = token).mapCatching { json ->
             val giftJson = json.optJSONObject("gift")
                 ?: throw IllegalStateException("Data kode gift dari server tidak lengkap.")
@@ -240,6 +298,136 @@ class VelvetBackendApi(
                 account = parseAccount(accountJson)
             )
         }
+    }
+
+    suspend fun getCreatorProfile(
+        baseUrl: String,
+        token: String?,
+        accountId: String
+    ): Result<CreatorProfileSnapshot> = withContext(Dispatchers.IO) {
+        getJson(baseUrl, "/api/creator/profile?accountId=${Uri.encode(accountId)}", bearerToken = token).mapCatching { json ->
+            val cJson = json.optJSONObject("creator") ?: throw IllegalStateException("Profil kreator tidak ditemukan.")
+            parseCreatorProfile(cJson)
+        }
+    }
+
+    suspend fun searchCreators(
+        baseUrl: String,
+        token: String?,
+        query: String
+    ): Result<List<CreatorProfileSnapshot>> = withContext(Dispatchers.IO) {
+        getJson(baseUrl, "/api/creator/search?query=${Uri.encode(query)}", bearerToken = token).mapCatching { json ->
+            val arr = json.optJSONArray("creators") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(parseCreatorProfile(obj))
+                }
+            }
+        }
+    }
+
+    suspend fun toggleCreatorSubscribe(
+        baseUrl: String,
+        token: String,
+        targetAccountId: String
+    ): Result<ServerSubscribeResponse> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply { put("targetAccountId", targetAccountId) }
+        postJson(baseUrl, "/api/creator/subscribe", body, bearerToken = token).mapCatching { json ->
+            ServerSubscribeResponse(
+                isSubscribed = json.optBoolean("isSubscribed", false),
+                subscribersCount = json.optInt("subscribersCount", 0)
+            )
+        }
+    }
+
+    suspend fun transferDiamonds(
+        baseUrl: String,
+        token: String,
+        targetAccountId: String,
+        amount: Int,
+        message: String? = null
+    ): Result<ServerTransferResponse> = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("targetAccountId", targetAccountId)
+            put("amount", amount)
+            if (!message.isNullOrBlank()) put("message", message.trim())
+        }
+        postJson(baseUrl, "/api/account/transfer", body, bearerToken = token).mapCatching { json ->
+            val recipientObj = json.optJSONObject("recipient")
+            val senderObj = json.optJSONObject("sender")
+            ServerTransferResponse(
+                amount = json.optInt("amount", amount),
+                senderBalance = json.optInt("senderBalance", 0),
+                recipientAccountId = recipientObj?.optString("accountId") ?: targetAccountId,
+                recipientDisplayName = recipientObj?.optString("displayName") ?: targetAccountId,
+                sender = senderObj?.let { parseAccount(it) }
+            )
+        }
+    }
+
+    private fun parseCreatorProfile(obj: JSONObject): CreatorProfileSnapshot {
+        val charsArr = obj.optJSONArray("characters") ?: JSONArray()
+        val chars = buildList {
+            for (i in 0 until charsArr.length()) {
+                val o = charsArr.optJSONObject(i) ?: continue
+                add(
+                    CreatorCharacterItem(
+                        id = o.optString("id"),
+                        name = o.optString("name"),
+                        tagline = o.optString("tagline"),
+                        viewsCount = o.optInt("viewsCount", 0),
+                        playsCount = o.optInt("playsCount", 0),
+                        isPublic = o.optBoolean("isPublic", true)
+                    )
+                )
+            }
+        }
+
+        val momentsArr = obj.optJSONArray("moments") ?: JSONArray()
+        val moments = buildList {
+            for (i in 0 until momentsArr.length()) {
+                val o = momentsArr.optJSONObject(i) ?: continue
+                add(
+                    CreatorMomentItem(
+                        id = o.optString("id"),
+                        title = o.optString("title"),
+                        timeAgo = o.optString("timeAgo"),
+                        likesCount = o.optInt("likesCount", 0)
+                    )
+                )
+            }
+        }
+
+        val groupsArr = obj.optJSONArray("groups") ?: JSONArray()
+        val groups = buildList {
+            for (i in 0 until groupsArr.length()) {
+                val o = groupsArr.optJSONObject(i) ?: continue
+                add(
+                    CreatorGroupItem(
+                        id = o.optString("id"),
+                        title = o.optString("title"),
+                        topic = o.optString("topic"),
+                        membersCount = o.optInt("membersCount", 0)
+                    )
+                )
+            }
+        }
+
+        return CreatorProfileSnapshot(
+            accountId = obj.optString("accountId"),
+            displayName = obj.optString("displayName"),
+            username = obj.optString("username").takeIf { it.isNotBlank() },
+            bio = obj.optString("bio"),
+            photoUrl = obj.optString("photoUrl").takeIf { it.isNotBlank() },
+            vipOwner = obj.optBoolean("vipOwner", false),
+            subscribersCount = obj.optInt("subscribersCount", 0),
+            isSubscribed = obj.optBoolean("isSubscribed", false),
+            charactersCount = obj.optInt("charactersCount", chars.size),
+            characters = chars,
+            moments = moments,
+            groups = groups
+        )
     }
 
     private fun resolveValidatedUrl(baseUrl: String, path: String): String {

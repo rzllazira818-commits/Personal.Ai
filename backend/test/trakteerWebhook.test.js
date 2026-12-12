@@ -302,3 +302,129 @@ test('hidden admin diamond grant adds 80 diamonds by accountId, username, or ema
     await ctx.close();
   }
 });
+
+test('create custom gift code and redeem it on another account', async () => {
+  const ctx = await withTestServer();
+  try {
+    // 1. Register Alice and give diamonds
+    const regAlice = await postJson(ctx.baseUrl, '/api/auth/register', {
+      username: 'alice_gifter',
+      password: 'password123'
+    });
+    assert.equal(regAlice.status, 201);
+    const aliceToken = regAlice.json.token;
+
+    // Grant diamonds to Alice
+    await postJson(
+      ctx.baseUrl,
+      '/api/internal/admin/diamonds/grant',
+      { username: 'alice_gifter', amount: 100 },
+      { 'X-Admin-Secret': TEST_ADMIN_SECRET }
+    );
+
+    // 2. Alice creates custom gift code 'HADIAH-KEDUA' for 50 diamonds
+    const createRes = await postJson(
+      ctx.baseUrl,
+      '/api/account/gift',
+      { amount: 50, code: 'HADIAH-KEDUA' },
+      { Authorization: `Bearer ${aliceToken}` }
+    );
+    assert.equal(createRes.status, 200);
+    assert.equal(createRes.json.gift.code, 'HADIAH-KEDUA');
+    assert.equal(createRes.json.gift.amount, 50);
+
+    // 3. Register Bob
+    const regBob = await postJson(ctx.baseUrl, '/api/auth/register', {
+      username: 'bob_receiver',
+      password: 'password123'
+    });
+    assert.equal(regBob.status, 201);
+    const bobToken = regBob.json.token;
+
+    // 4. Bob redeems 'HADIAH-KEDUA'
+    const redeemRes = await postJson(
+      ctx.baseUrl,
+      '/api/account/redeem',
+      { code: 'HADIAH-KEDUA' },
+      { Authorization: `Bearer ${bobToken}` }
+    );
+    assert.equal(redeemRes.status, 200);
+    assert.equal(redeemRes.json.reward, 50);
+    assert.equal(redeemRes.json.account.balance, 50);
+
+    // 5. Duplicate redeem fails
+    const dupRedeem = await postJson(
+      ctx.baseUrl,
+      '/api/account/redeem',
+      { code: 'HADIAH-KEDUA' },
+      { Authorization: `Bearer ${bobToken}` }
+    );
+    assert.equal(dupRedeem.status, 409);
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('creator profile search, subscribe, and direct diamond gift transfer with recipient validation', async () => {
+  const ctx = await withTestServer();
+  try {
+    // 1. Search for owner / creator
+    const searchRes = await fetch(`${ctx.baseUrl}/api/creator/search?query=dev`);
+    const searchJson = await searchRes.json();
+    assert.equal(searchRes.status, 200);
+    assert.ok(searchJson.creators.length > 0);
+    const ownerCreator = searchJson.creators.find((c) => c.accountId === 'VC-275918');
+    assert.ok(ownerCreator);
+    assert.equal(ownerCreator.displayName, 'Rizal Lazira');
+
+    // 2. Register user Charlie and grant 100 diamonds
+    const regCharlie = await postJson(ctx.baseUrl, '/api/auth/register', {
+      username: 'charlie_fan',
+      password: 'password123'
+    });
+    assert.equal(regCharlie.status, 201);
+    const charlieToken = regCharlie.json.token;
+    const charlieId = regCharlie.json.account.accountId;
+
+    await postJson(
+      ctx.baseUrl,
+      '/api/internal/admin/diamonds/grant',
+      { accountId: charlieId, amount: 100 },
+      { 'X-Admin-Secret': TEST_ADMIN_SECRET }
+    );
+
+    // 3. Charlie subscribes to VC-275918
+    const subRes = await postJson(
+      ctx.baseUrl,
+      '/api/creator/subscribe',
+      { targetAccountId: 'VC-275918' },
+      { Authorization: `Bearer ${charlieToken}` }
+    );
+    assert.equal(subRes.status, 200);
+    assert.equal(subRes.json.isSubscribed, true);
+
+    // 4. Charlie transfers 25 Diamonds to VC-275918
+    const transferRes = await postJson(
+      ctx.baseUrl,
+      '/api/account/transfer',
+      { targetAccountId: 'VC-275918', amount: 25 },
+      { Authorization: `Bearer ${charlieToken}` }
+    );
+    assert.equal(transferRes.status, 200);
+    assert.equal(transferRes.json.amount, 25);
+    assert.equal(transferRes.json.senderBalance, 75);
+    assert.equal(transferRes.json.recipient.accountId, 'VC-275918');
+
+    // 5. Transfer to non-existent ID fails with 404
+    const failTransfer = await postJson(
+      ctx.baseUrl,
+      '/api/account/transfer',
+      { targetAccountId: 'VC-999999', amount: 25 },
+      { Authorization: `Bearer ${charlieToken}` }
+    );
+    assert.equal(failTransfer.status, 404);
+  } finally {
+    await ctx.close();
+  }
+});
+

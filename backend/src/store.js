@@ -684,11 +684,8 @@ export class FileDiamondStore {
       }
 
       const now = Date.now();
-      if (code.startsWith('GIFT-')) {
-        const gift = state.giftCodes[code];
-        if (!gift) {
-          return { ok: false, status: 404, code: 'GIFT_NOT_FOUND', error: `Kode gift "${code}" tidak ditemukan.` };
-        }
+      const gift = state.giftCodes[code];
+      if (gift) {
         if (gift.isRedeemed) {
           return { ok: false, status: 409, code: 'GIFT_ALREADY_REDEEMED', error: `Kode gift "${code}" sudah pernah diklaim.` };
         }
@@ -716,6 +713,8 @@ export class FileDiamondStore {
 
         await this._writeState(state);
         return { ok: true, code, reward: gift.amount, account: sanitizeAccount(account) };
+      } else if (code.startsWith('GIFT-')) {
+        return { ok: false, status: 404, code: 'GIFT_NOT_FOUND', error: `Kode gift "${code}" tidak ditemukan.` };
       }
 
       const entry = Object.prototype.hasOwnProperty.call(PERIOD_REDEEM_CODES, code)
@@ -756,10 +755,10 @@ export class FileDiamondStore {
     });
   }
 
-  async createGiftForAccount({ accountKey, amount }) {
+  async createGiftForAccount({ accountKey, amount, customCode = null }) {
     assertSafeKey(accountKey, 'accountKey');
-    if (!Number.isInteger(amount) || !GIFT_NOMINAL_OPTIONS.has(amount)) {
-      return { ok: false, status: 400, code: 'INVALID_GIFT_AMOUNT', error: 'Nominal gift harus 25, 50, atau 100 Diamond.' };
+    if (!Number.isInteger(amount) || amount <= 0) {
+      return { ok: false, status: 400, code: 'INVALID_GIFT_AMOUNT', error: 'Nominal gift harus berupa angka Diamond positif.' };
     }
 
     return this._runExclusive(async () => {
@@ -779,15 +778,36 @@ export class FileDiamondStore {
         };
       }
 
-      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
       let code;
-      do {
-        let suffix = '';
-        for (let i = 0; i < 5; i += 1) {
-          suffix += alphabet[crypto.randomInt(alphabet.length)];
+      const cleanCustom = typeof customCode === 'string' ? customCode.trim().toUpperCase() : '';
+      if (cleanCustom) {
+        if (cleanCustom.length < 3 || cleanCustom.length > 32 || !/^[A-Z0-9_-]+$/.test(cleanCustom)) {
+          return {
+            ok: false,
+            status: 400,
+            code: 'INVALID_GIFT_CODE_FORMAT',
+            error: 'Kode gift kustom harus 3-32 karakter (huruf, angka, strip, atau garis bawah).'
+          };
         }
-        code = `GIFT-${suffix}`;
-      } while (Object.prototype.hasOwnProperty.call(state.giftCodes, code));
+        if (Object.prototype.hasOwnProperty.call(state.giftCodes, cleanCustom) || Object.prototype.hasOwnProperty.call(PERIOD_REDEEM_CODES, cleanCustom)) {
+          return {
+            ok: false,
+            status: 409,
+            code: 'CODE_ALREADY_EXISTS',
+            error: `Kode '${cleanCustom}' sudah digunakan. Silakan pilih kode lain.`
+          };
+        }
+        code = cleanCustom;
+      } else {
+        const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        do {
+          let suffix = '';
+          for (let i = 0; i < 5; i += 1) {
+            suffix += alphabet[crypto.randomInt(alphabet.length)];
+          }
+          code = `GIFT-${suffix}`;
+        } while (Object.prototype.hasOwnProperty.call(state.giftCodes, code));
+      }
 
       const now = Date.now();
       if (!isVip) {
@@ -1001,4 +1021,273 @@ export class FileDiamondStore {
         : null;
     });
   }
+
+  async getCreatorProfile({ accountId, viewerAccountId = null }) {
+    assertSafeKey(accountId, 'accountId');
+    return this._runExclusive(async () => {
+      const state = await this._readState();
+      const normId = normalizeAccountId(accountId) || accountId;
+      const key = findAccountKey(state, { accountId: normId }) || normId;
+      let account = state.accounts[key];
+      if (!account && normId.toUpperCase() === OWNER_ACCOUNT_ID) {
+        const { account: ownerAcc } = getOrCreateAccount(state, {
+          accountId: OWNER_ACCOUNT_ID,
+          email: OWNER_EMAIL,
+          displayName: 'Rizal Lazira'
+        });
+        account = ownerAcc;
+      }
+      if (!account) return null;
+      return toPublicCreatorProfile(account, viewerAccountId);
+    });
+  }
+
+  async searchCreatorProfiles({ query, viewerAccountId = null }) {
+    return this._runExclusive(async () => {
+      const state = await this._readState();
+      const rawQ = typeof query === 'string' ? query.trim().toLowerCase() : '';
+      const results = [];
+
+      const ownerKey = findAccountKey(state, { accountId: OWNER_ACCOUNT_ID, email: OWNER_EMAIL });
+      if (!ownerKey) {
+        getOrCreateAccount(state, {
+          accountId: OWNER_ACCOUNT_ID,
+          email: OWNER_EMAIL,
+          displayName: 'Rizal Lazira'
+        });
+      }
+
+      for (const acc of Object.values(state.accounts)) {
+        if (!acc || !acc.accountId) continue;
+        const idMatch = acc.accountId.toLowerCase().includes(rawQ);
+        const nameMatch = acc.displayName && acc.displayName.toLowerCase().includes(rawQ);
+        const userMatch = acc.username && acc.username.toLowerCase().includes(rawQ);
+        const devMatch = acc.vipOwner && (rawQ === 'dev' || rawQ === 'owner' || rawQ === 'rizal' || rawQ === 'lazira');
+        if (!rawQ || idMatch || nameMatch || userMatch || devMatch) {
+          results.push(toPublicCreatorProfile(acc, viewerAccountId));
+        }
+      }
+
+      results.sort((a, b) => (b.vipOwner ? 1 : 0) - (a.vipOwner ? 1 : 0) || b.subscribersCount - a.subscribersCount);
+      return results.slice(0, 20);
+    });
+  }
+
+  async toggleCreatorSubscription({ subscriberKey, targetAccountId }) {
+    assertSafeKey(subscriberKey, 'subscriberKey');
+    return this._runExclusive(async () => {
+      const state = await this._readState();
+      const subscriber = state.accounts[subscriberKey];
+      if (!subscriber) {
+        return { ok: false, status: 404, code: 'SUBSCRIBER_NOT_FOUND', error: 'Subscriber account not found.' };
+      }
+      const normTargetId = normalizeAccountId(targetAccountId);
+      const targetKey = findAccountKey(state, { accountId: normTargetId }) || normTargetId;
+      let target = state.accounts[targetKey];
+      if (!target && normTargetId && normTargetId.toUpperCase() === OWNER_ACCOUNT_ID) {
+        const { account: ownerAcc } = getOrCreateAccount(state, {
+          accountId: OWNER_ACCOUNT_ID,
+          email: OWNER_EMAIL,
+          displayName: 'Rizal Lazira'
+        });
+        target = ownerAcc;
+      }
+      if (!target) {
+        return { ok: false, status: 404, code: 'TARGET_NOT_FOUND', error: `Kreator "${targetAccountId}" tidak ditemukan.` };
+      }
+
+      if (!Array.isArray(target.subscribers)) target.subscribers = [];
+      if (!Array.isArray(subscriber.subscribedTo)) subscriber.subscribedTo = [];
+
+      const idx = target.subscribers.indexOf(subscriber.accountId);
+      let isSubscribed = false;
+      if (idx >= 0) {
+        target.subscribers.splice(idx, 1);
+        const sIdx = subscriber.subscribedTo.indexOf(target.accountId);
+        if (sIdx >= 0) subscriber.subscribedTo.splice(sIdx, 1);
+        isSubscribed = false;
+      } else {
+        target.subscribers.push(subscriber.accountId);
+        if (!subscriber.subscribedTo.includes(target.accountId)) {
+          subscriber.subscribedTo.push(target.accountId);
+        }
+        isSubscribed = true;
+      }
+
+      target.updatedAt = new Date().toISOString();
+      subscriber.updatedAt = new Date().toISOString();
+      await this._writeState(state);
+
+      return {
+        ok: true,
+        isSubscribed,
+        subscribersCount: target.subscribers.length + (target.vipOwner ? 1420 : 18)
+      };
+    });
+  }
+
+  async transferDiamondsToAccount({ senderKey, targetAccountId, amount, message = null }) {
+    assertSafeKey(senderKey, 'senderKey');
+    return this._runExclusive(async () => {
+      const state = await this._readState();
+      const sender = state.accounts[senderKey];
+      if (!sender) {
+        return { ok: false, status: 404, code: 'SENDER_NOT_FOUND', error: 'Akun pengirim tidak ditemukan.' };
+      }
+
+      const parsedAmount = Math.trunc(Number(amount));
+      if (!Number.isInteger(parsedAmount) || parsedAmount <= 0) {
+        return { ok: false, status: 400, code: 'INVALID_AMOUNT', error: 'Jumlah Diamond harus angka positif (minimal 1 Diamond).' };
+      }
+
+      const normTargetId = normalizeAccountId(targetAccountId);
+      if (!normTargetId) {
+        return { ok: false, status: 400, code: 'INVALID_TARGET_ID', error: 'Format ID akun penerima tidak valid (contoh: VC-275918).' };
+      }
+
+      if (sender.accountId.toUpperCase() === normTargetId.toUpperCase()) {
+        return { ok: false, status: 400, code: 'CANNOT_SEND_TO_SELF', error: 'Tidak dapat mengirim gift Diamond ke akun sendiri.' };
+      }
+
+      const targetKey = findAccountKey(state, { accountId: normTargetId }) || normTargetId;
+      let target = state.accounts[targetKey];
+      if (!target && normTargetId.toUpperCase() === OWNER_ACCOUNT_ID) {
+        const { account: ownerAcc } = getOrCreateAccount(state, {
+          accountId: OWNER_ACCOUNT_ID,
+          email: OWNER_EMAIL,
+          displayName: 'Rizal Lazira'
+        });
+        target = ownerAcc;
+      }
+
+      if (!target) {
+        return {
+          ok: false,
+          status: 404,
+          code: 'TARGET_ACCOUNT_NOT_FOUND',
+          error: `Akun penerima "${normTargetId}" tidak ditemukan. Pastikan ID akun sudah benar.`
+        };
+      }
+
+      if (!sender.vipOwner && !sender.unlimitedDiamonds && sender.balance < parsedAmount) {
+        return {
+          ok: false,
+          status: 402,
+          code: 'INSUFFICIENT_DIAMONDS',
+          error: `Saldo Diamond tidak cukup (butuh ${parsedAmount} 💎, saldo saat ini ${sender.balance} 💎).`
+        };
+      }
+
+      const now = Date.now();
+      const nextSenderBal = sender.vipOwner ? Math.max(sender.balance, OWNER_VIP_DIAMONDS) : (sender.balance - parsedAmount);
+      sender.balance = nextSenderBal;
+      sender.updatedAt = new Date().toISOString();
+      state.balances[senderKey] = sender.balance;
+
+      appendHistory(sender, {
+        type: 'gift_transfer_sent',
+        title: `Kirim Gift ${parsedAmount} 💎 ke ${target.displayName || target.accountId}`,
+        amount: -parsedAmount,
+        balanceAfter: sender.balance,
+        reference: target.accountId,
+        timestamp: now
+      });
+
+      const nextTargetBal = target.vipOwner ? Math.max(target.balance + parsedAmount, OWNER_VIP_DIAMONDS) : (target.balance + parsedAmount);
+      target.balance = nextTargetBal;
+      target.updatedAt = new Date().toISOString();
+      state.balances[targetKey || target.accountId] = target.balance;
+
+      appendHistory(target, {
+        type: 'gift_transfer_received',
+        title: `Menerima Gift ${parsedAmount} 💎 dari ${sender.displayName || sender.accountId}`,
+        amount: parsedAmount,
+        balanceAfter: target.balance,
+        reference: sender.accountId,
+        timestamp: now
+      });
+
+      await this._writeState(state);
+
+      return {
+        ok: true,
+        amount: parsedAmount,
+        senderBalance: sender.balance,
+        recipient: {
+          accountId: target.accountId,
+          displayName: target.displayName || target.username || target.accountId
+        },
+        sender: sanitizeAccount(sender)
+      };
+    });
+  }
+}
+
+export function toPublicCreatorProfile(acc, viewerAccountId = null) {
+  if (!acc) return null;
+  const subscribers = Array.isArray(acc.subscribers) ? acc.subscribers : [];
+  const isSubscribed = viewerAccountId
+    ? subscribers.some((s) => typeof s === 'string' && s.toUpperCase() === viewerAccountId.toUpperCase())
+    : false;
+
+  const characters = Array.isArray(acc.characters) && acc.characters.length > 0
+    ? acc.characters
+    : (acc.vipOwner ? [
+        {
+          id: 'char_alya_1',
+          name: 'Alya Putri',
+          tagline: 'Teman masa kecil yang manis, perhatian, dan manja.',
+          viewsCount: 4820,
+          playsCount: 2150,
+          isPublic: true
+        },
+        {
+          id: 'char_velvet_core',
+          name: 'Velvet Assistant',
+          tagline: 'Asisten kreatif untuk eksplorasi cerita dan skenario roleplay.',
+          viewsCount: 12400,
+          playsCount: 6890,
+          isPublic: true
+        }
+      ] : [
+        {
+          id: `char_${acc.accountId}_1`,
+          name: `Persona ${acc.displayName || acc.accountId}`,
+          tagline: 'Karakter roleplay unik karya kreator VelvetChat.',
+          viewsCount: 350,
+          playsCount: 120,
+          isPublic: true
+        }
+      ]);
+
+  return {
+    accountId: acc.accountId,
+    displayName: acc.displayName || acc.username || (acc.vipOwner ? 'Rizal Lazira' : `Kreator ${acc.accountId}`),
+    username: acc.username,
+    bio: acc.bio || (acc.vipOwner
+      ? 'Developer & Lead Creator VelvetChat. Mari berkreasi membuat karakter roleplay AI tanpa batas!'
+      : 'Kreator karakter di VelvetChat. Jelajahi karakter dan cerita kami!'),
+    photoUrl: acc.photoUrl,
+    vipOwner: Boolean(acc.vipOwner),
+    subscribersCount: subscribers.length + (acc.vipOwner ? 1420 : 18),
+    isSubscribed,
+    charactersCount: characters.length,
+    characters,
+    moments: [
+      {
+        id: `moment_${acc.accountId}_1`,
+        title: 'Koleksi kartu eksklusif & skenario cerita terbaru telah diperbarui!',
+        timeAgo: '1 hari lalu',
+        likesCount: acc.vipOwner ? 520 : 24
+      }
+    ],
+    groups: [
+      {
+        id: `group_${acc.accountId}_1`,
+        title: 'Ruang Cerita & Diskusi Karakter',
+        topic: 'Obrolan roleplay interaktif bersama komunitas.',
+        membersCount: acc.vipOwner ? 880 : 35
+      }
+    ]
+  };
 }
