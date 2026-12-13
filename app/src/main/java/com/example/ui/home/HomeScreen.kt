@@ -111,6 +111,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenDiamondShop: () -> Unit,
     onShareJsonUri: (android.net.Uri, String) -> Unit,
+    onOpenCreator: (creatorId: String, creatorName: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -411,7 +412,10 @@ fun HomeScreen(
                             ) { summary ->
                                 CharacterCard(
                                     summary = summary,
+                                    fallbackCreatorId = uiState.currentUserAccountId,
+                                    fallbackCreatorName = uiState.currentUserCreatorLabel,
                                     onClick = { onOpenChat(summary.character.id) },
+                                    onOpenCreator = onOpenCreator,
                                     onEdit = { onEditCharacter(summary.character.id) },
                                     onExportFile = {
                                         pendingExportCharacter = summary.character
@@ -801,7 +805,10 @@ private fun ApiKeyStatusPill(
 @Composable
 private fun CharacterCard(
     summary: CharacterSummary,
+    fallbackCreatorId: String,
+    fallbackCreatorName: String,
     onClick: () -> Unit,
+    onOpenCreator: (creatorId: String, creatorName: String) -> Unit,
     onEdit: () -> Unit,
     onExportFile: () -> Unit,
     onShareFile: () -> Unit,
@@ -813,6 +820,12 @@ private fun CharacterCard(
     val timeText = remember(summary.lastActivityAt) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(summary.lastActivityAt))
     }
+    val resolvedCreatorId = character.creatorId.ifBlank { fallbackCreatorId }
+    val resolvedCreatorName = character.creatorName
+        .ifBlank { fallbackCreatorName }
+        .ifBlank { resolvedCreatorId }
+        .removePrefix("@")
+        .ifBlank { "kreator" }
 
     Card(
         onClick = onClick,
@@ -930,6 +943,25 @@ private fun CharacterCard(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                     }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Surface(
+                    onClick = { onOpenCreator(resolvedCreatorId, resolvedCreatorName) },
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.testTag("character_creator_link_${character.id}")
+                ) {
+                    Text(
+                        text = "Dibuat oleh: @$resolvedCreatorName",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
                 }
             }
 

@@ -662,7 +662,7 @@ fun VelvetAccountAuthDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Saldo Diamond, riwayat top-up/redeem, dan item akun disimpan aman di server agar tidak hilang saat ganti perangkat.",
+                    text = "Masuk atau daftar dengan Email & Kata Sandi melalui Supabase Auth. Hanya ID akun, @username, dan nama tampilan yang disimpan ke profil publik—email dan kata sandi tidak pernah dipublikasikan.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -702,8 +702,8 @@ fun VelvetAccountAuthDialog(
                             identifierInput = it
                             onClearError()
                         },
-                        label = { Text("Email atau Username") },
-                        placeholder = { Text("email@contoh.com atau username") },
+                        label = { Text("Email") },
+                        placeholder = { Text("email@contoh.com") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         shape = RoundedCornerShape(12.dp),
@@ -718,7 +718,7 @@ fun VelvetAccountAuthDialog(
                             emailInput = it
                             onClearError()
                         },
-                        label = { Text("Email") },
+                        label = { Text("Email (wajib)") },
                         placeholder = { Text("email@contoh.com") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -729,11 +729,11 @@ fun VelvetAccountAuthDialog(
                     )
                     OutlinedTextField(
                         value = usernameInput,
-                        onValueChange = {
-                            usernameInput = it
+                        onValueChange = { raw ->
+                            usernameInput = raw.replace(" ", "").take(30)
                             onClearError()
                         },
-                        label = { Text("Username (opsional)") },
+                        label = { Text("Username (wajib, unik, tanpa spasi)") },
                         placeholder = { Text("mis. luna_velvet") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
@@ -743,8 +743,12 @@ fun VelvetAccountAuthDialog(
                     )
                     OutlinedTextField(
                         value = displayNameInput,
-                        onValueChange = { displayNameInput = it },
-                        label = { Text("Nama Tampilan (opsional)") },
+                        onValueChange = {
+                            displayNameInput = it.take(36)
+                            onClearError()
+                        },
+                        label = { Text("Nama Tampilan") },
+                        placeholder = { Text("mis. Luna Velvet") },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier

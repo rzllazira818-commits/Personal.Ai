@@ -1,8 +1,11 @@
 package com.example.data.remote
 
 import android.net.Uri
+import com.example.data.preferences.AppSettings
+import com.example.data.preferences.DiamondEconomy
 import java.io.IOException
-import java.net.URI
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -50,88 +53,34 @@ data class ServerAccountSnapshot(
     val rawHistoryJson: String
 )
 
-data class ServerAuthResponse(
-    val token: String,
-    val account: ServerAccountSnapshot
+data class SupabaseAuthSession(
+    val accessToken: String?,
+    val refreshToken: String?,
+    val authUserId: String,
+    val email: String?,
+    val velvetUserId: String,
+    val username: String?,
+    val displayName: String?,
+    val emailConfirmationRequired: Boolean = false
 )
 
-data class ServerRedeemResponse(
-    val code: String,
-    val reward: Int,
-    val account: ServerAccountSnapshot
+data class SupabasePlayerProfile(
+    val userId: String,
+    val username: String,
+    val namaTampilan: String
 )
 
-data class ServerGiftResponse(
-    val code: String,
-    val amount: Int,
-    val expiresAt: Long,
-    val quota: Int = 1,
-    val totalCost: Int = amount,
-    val account: ServerAccountSnapshot
-)
-
-data class ServerSpendResponse(
-    val freeForVip: Boolean,
-    val costPaid: Int,
-    val balance: Int,
-    val unlimited: Boolean,
-    val account: ServerAccountSnapshot
-)
-
-data class ServerMissionResponse(
-    val reward: Int,
-    val account: ServerAccountSnapshot
-)
-
-data class CreatorCharacterItem(
+data class SupabaseCharacterRecord(
     val id: String,
     val name: String,
-    val tagline: String,
-    val viewsCount: Int,
-    val playsCount: Int,
-    val isPublic: Boolean
-)
-
-data class CreatorMomentItem(
-    val id: String,
-    val title: String,
-    val timeAgo: String,
-    val likesCount: Int
-)
-
-data class CreatorGroupItem(
-    val id: String,
-    val title: String,
-    val topic: String,
-    val membersCount: Int
-)
-
-data class CreatorProfileSnapshot(
-    val accountId: String,
-    val displayName: String,
-    val username: String?,
-    val bio: String,
-    val photoUrl: String?,
-    val vipOwner: Boolean,
-    val subscribersCount: Int,
-    val isSubscribed: Boolean,
-    val charactersCount: Int,
-    val characters: List<CreatorCharacterItem>,
-    val moments: List<CreatorMomentItem>,
-    val groups: List<CreatorGroupItem>
-)
-
-data class ServerTransferResponse(
-    val amount: Int,
-    val senderBalance: Int,
-    val recipientAccountId: String,
-    val recipientDisplayName: String,
-    val sender: ServerAccountSnapshot?
-)
-
-data class ServerSubscribeResponse(
-    val isSubscribed: Boolean,
-    val subscribersCount: Int
+    val greeting: String,
+    val systemPrompt: String,
+    val isPublic: Boolean,
+    val creatorId: String,
+    val creatorName: String,
+    val accentColorHex: Long = 0xFF38BDF8L,
+    val voicePreset: String = "MANJA_LEMBUT",
+    val updatedAt: String? = null
 )
 
 data class SupabaseSaldoResult(
@@ -157,477 +106,763 @@ class VelvetBackendApi(
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun registerAccount(
-        baseUrl: String,
-        email: String?,
-        username: String?,
+    suspend fun supabaseSignUp(
+        email: String,
         password: String,
-        displayName: String?
-    ): Result<ServerAuthResponse> = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply {
-            if (!email.isNullOrBlank()) put("email", email.trim())
-            if (!username.isNullOrBlank()) put("username", username.trim())
-            put("password", password)
-            if (!displayName.isNullOrBlank()) put("displayName", displayName.trim())
-        }
-        postJson(baseUrl, "/api/auth/register", body, bearerToken = null).mapCatching { json ->
-            val token = json.optString("token").trim()
-            val accountJson = json.optJSONObject("account")
-                ?: throw IllegalStateException(json.optString("error", "Respons akun server tidak lengkap."))
-            if (token.isEmpty()) throw IllegalStateException("Token sesi tidak tersedia dari server.")
-            ServerAuthResponse(token = token, account = parseAccount(accountJson))
-        }
-    }
+        username: String,
+        displayName: String,
+        preferredUserId: String,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<SupabaseAuthSession> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val cleanEmail = email.trim()
+            val cleanUsername = username.trim().removePrefix("@")
+            val cleanDisplayName = displayName.trim().ifBlank { cleanUsername }
+            val body = JSONObject().apply {
+                put("email", cleanEmail)
+                put("password", password)
+                put(
+                    "data",
+                    JSONObject().apply {
+                        put("velvet_user_id", preferredUserId.trim())
+                        put("username", cleanUsername)
+                        put("nama_tampilan", cleanDisplayName)
+                    }
+                )
+            }
+            val request = Request.Builder()
+                .url("$cleanUrl/auth/v1/signup")
+                .header("apikey", anonKey)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
 
-    suspend fun loginWithPassword(
-        baseUrl: String,
-        identifier: String,
-        password: String
-    ): Result<ServerAuthResponse> = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply {
-            put("identifier", identifier.trim())
-            put("password", password)
-        }
-        postJson(baseUrl, "/api/auth/login", body, bearerToken = null).mapCatching { json ->
-            val token = json.optString("token").trim()
-            val accountJson = json.optJSONObject("account")
-                ?: throw IllegalStateException(json.optString("error", "Respons akun server tidak lengkap."))
-            if (token.isEmpty()) throw IllegalStateException("Token sesi tidak tersedia dari server.")
-            ServerAuthResponse(token = token, account = parseAccount(accountJson))
-        }
-    }
-
-    suspend fun loginWithGoogleIdToken(
-        baseUrl: String,
-        idToken: String
-    ): Result<ServerAuthResponse> = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply {
-            put("idToken", idToken.trim())
-        }
-        postJson(baseUrl, "/api/auth/google", body, bearerToken = null).mapCatching { json ->
-            val token = json.optString("token").trim()
-            val accountJson = json.optJSONObject("account")
-                ?: throw IllegalStateException(json.optString("error", "Respons akun server tidak lengkap."))
-            if (token.isEmpty()) throw IllegalStateException("Token sesi tidak tersedia dari server.")
-            ServerAuthResponse(token = token, account = parseAccount(accountJson))
-        }
-    }
-
-    suspend fun fetchAccountState(
-        baseUrl: String,
-        token: String
-    ): Result<ServerAccountSnapshot> = withContext(Dispatchers.IO) {
-        getJson(baseUrl, "/api/account/state", bearerToken = token).mapCatching { json ->
-            val accountJson = json.optJSONObject("account")
-                ?: throw IllegalStateException("Data akun tidak ditemukan.")
-            parseAccount(accountJson)
-        }
-    }
-
-    suspend fun redeemCode(
-        baseUrl: String,
-        token: String,
-        code: String
-    ): Result<ServerRedeemResponse> = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply { put("code", code.trim()) }
-        postJson(baseUrl, "/api/account/redeem", body, bearerToken = token).mapCatching { json ->
-            val accountJson = json.optJSONObject("account")
-                ?: throw IllegalStateException("Respons server tidak lengkap.")
-            ServerRedeemResponse(
-                code = json.optString("code"),
-                reward = json.optInt("reward", 0),
-                account = parseAccount(accountJson)
+            val json = executeSupabaseObject(request)
+            parseAuthResponse(
+                json = json,
+                fallbackEmail = cleanEmail,
+                fallbackUsername = cleanUsername,
+                fallbackDisplayName = cleanDisplayName,
+                fallbackUserId = preferredUserId
             )
         }
     }
 
-    suspend fun createGiftCode(
-        baseUrl: String,
-        token: String,
-        amount: Int,
-        customCode: String? = null,
-        quota: Int = 1
-    ): Result<ServerGiftResponse> = withContext(Dispatchers.IO) {
-        val boundedQuota = quota.coerceIn(1, 1000)
-        val body = JSONObject().apply {
-            put("amount", amount)
-            put("quota", boundedQuota)
-            if (!customCode.isNullOrBlank()) {
-                put("code", customCode.trim().uppercase())
+    suspend fun supabaseSignInWithPassword(
+        email: String,
+        password: String,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<SupabaseAuthSession> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val cleanEmail = email.trim()
+            val body = JSONObject().apply {
+                put("email", cleanEmail)
+                put("password", password)
+            }
+            val request = Request.Builder()
+                .url("$cleanUrl/auth/v1/token?grant_type=password")
+                .header("apikey", anonKey)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            val json = executeSupabaseObject(request)
+            val session = parseAuthResponse(
+                json = json,
+                fallbackEmail = cleanEmail,
+                fallbackUsername = null,
+                fallbackDisplayName = null,
+                fallbackUserId = null
+            )
+            if (session.accessToken.isNullOrBlank()) {
+                throw BackendApiException(401, "NO_TOKEN", "Sesi login tidak diterima dari Supabase.")
+            }
+            session
+        }
+    }
+
+    suspend fun supabaseSignInWithGoogleIdToken(
+        idToken: String,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<SupabaseAuthSession> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val body = JSONObject().apply {
+                put("provider", "google")
+                put("id_token", idToken.trim())
+            }
+            val request = Request.Builder()
+                .url("$cleanUrl/auth/v1/token?grant_type=id_token")
+                .header("apikey", anonKey)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            val json = executeSupabaseObject(request)
+            val session = parseAuthResponse(
+                json = json,
+                fallbackEmail = null,
+                fallbackUsername = null,
+                fallbackDisplayName = null,
+                fallbackUserId = null
+            )
+            if (session.accessToken.isNullOrBlank()) {
+                throw BackendApiException(401, "NO_TOKEN", "Sesi login Google tidak diterima dari Supabase.")
+            }
+            session
+        }
+    }
+
+    suspend fun supabaseRefreshSession(
+        refreshToken: String,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<SupabaseAuthSession> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val body = JSONObject().apply {
+                put("refresh_token", refreshToken.trim())
+            }
+            val request = Request.Builder()
+                .url("$cleanUrl/auth/v1/token?grant_type=refresh_token")
+                .header("apikey", anonKey)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            val json = executeSupabaseObject(request)
+            parseAuthResponse(
+                json = json,
+                fallbackEmail = null,
+                fallbackUsername = null,
+                fallbackDisplayName = null,
+                fallbackUserId = null
+            )
+        }
+    }
+
+    suspend fun supabaseSignOut(
+        accessToken: String,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val request = Request.Builder()
+                .url("$cleanUrl/auth/v1/logout")
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer ${accessToken.trim()}")
+                .post("{}".toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().close()
+        }
+    }
+
+    suspend fun isUsernameTaken(
+        username: String,
+        excludeUserId: String? = null,
+        accessToken: String? = null,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val cleanUsername = username.trim().removePrefix("@")
+            val encoded = Uri.encode(cleanUsername)
+            val bearer = accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+            val request = Request.Builder()
+                .url("$cleanUrl/rest/v1/profil_pengguna?username=ilike.$encoded&select=user_id,username&limit=1")
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer $bearer")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+
+            val arr = executeSupabaseArray(request)
+            if (arr.length() == 0) {
+                false
+            } else {
+                val existingId = arr.getJSONObject(0).optString("user_id").trim()
+                excludeUserId.isNullOrBlank() || !existingId.equals(excludeUserId.trim(), ignoreCase = true)
             }
         }
-        postJson(baseUrl, "/api/account/gift", body, bearerToken = token).mapCatching { json ->
-            val giftJson = json.optJSONObject("gift")
-                ?: throw IllegalStateException("Data kode gift dari server tidak lengkap.")
-            val accountJson = json.optJSONObject("account")
-                ?: throw IllegalStateException("Data akun dari server tidak lengkap.")
-            val giftQuota = giftJson.optInt("quota", boundedQuota)
-            val giftAmount = giftJson.optInt("amount", amount)
-            val giftTotalCost = giftJson.optInt("totalCost", giftAmount * giftQuota)
-            ServerGiftResponse(
-                code = giftJson.optString("code"),
-                amount = giftAmount,
-                expiresAt = giftJson.optLong("expiresAt", System.currentTimeMillis()),
-                quota = giftQuota,
-                totalCost = giftTotalCost,
-                account = parseAccount(accountJson)
-            )
+    }
+
+    suspend fun upsertUserProfile(
+        accessToken: String,
+        userId: String,
+        username: String,
+        namaTampilan: String,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<SupabasePlayerProfile> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val cleanUserId = userId.trim()
+            val cleanUsername = username.trim().removePrefix("@")
+            val cleanDisplay = namaTampilan.trim().ifBlank { cleanUsername }
+
+            // Strictly save only public profile columns (never email or password).
+            val body = JSONObject().apply {
+                put("user_id", cleanUserId)
+                put("username", cleanUsername)
+                put("nama_tampilan", cleanDisplay)
+            }
+            val request = Request.Builder()
+                .url("$cleanUrl/rest/v1/profil_pengguna?on_conflict=user_id")
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer ${accessToken.trim()}")
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("Prefer", "resolution=merge-duplicates,return=representation")
+                .post(body.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            val arr = executeSupabaseArray(request)
+            if (arr.length() > 0) {
+                parsePlayerProfile(arr.getJSONObject(0))
+            } else {
+                SupabasePlayerProfile(
+                    userId = cleanUserId,
+                    username = cleanUsername,
+                    namaTampilan = cleanDisplay
+                )
+            }
+        }
+    }
+
+    suspend fun fetchUserProfileById(
+        userId: String,
+        accessToken: String? = null,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<SupabasePlayerProfile?> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val encodedId = Uri.encode(userId.trim())
+            val bearer = accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+            val request = Request.Builder()
+                .url("$cleanUrl/rest/v1/profil_pengguna?user_id=eq.$encodedId&select=user_id,username,nama_tampilan&limit=1")
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer $bearer")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+
+            val arr = executeSupabaseArray(request)
+            if (arr.length() == 0) null else parsePlayerProfile(arr.getJSONObject(0))
+        }
+    }
+
+    suspend fun fetchUserProfileByUsername(
+        username: String,
+        accessToken: String? = null,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<SupabasePlayerProfile?> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val cleanUsername = username.trim().removePrefix("@")
+            val encoded = Uri.encode(cleanUsername)
+            val bearer = accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+            val request = Request.Builder()
+                .url("$cleanUrl/rest/v1/profil_pengguna?username=ilike.$encoded&select=user_id,username,nama_tampilan&limit=1")
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer $bearer")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+
+            val arr = executeSupabaseArray(request)
+            if (arr.length() == 0) null else parsePlayerProfile(arr.getJSONObject(0))
+        }
+    }
+
+    suspend fun searchPlayers(
+        query: String,
+        accessToken: String? = null,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<List<SupabasePlayerProfile>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val sanitized = query.trim()
+                .removePrefix("@")
+                .replace(Regex("[*,()\"]"), "")
+                .trim()
+            val bearer = accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+            val targetUrl = if (sanitized.isEmpty()) {
+                "$cleanUrl/rest/v1/profil_pengguna?select=user_id,username,nama_tampilan&order=username.asc&limit=30"
+            } else {
+                val pattern = Uri.encode("*$sanitized*")
+                "$cleanUrl/rest/v1/profil_pengguna?or=(username.ilike.$pattern,nama_tampilan.ilike.$pattern)&select=user_id,username,nama_tampilan&limit=30"
+            }
+
+            val request = Request.Builder()
+                .url(targetUrl)
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer $bearer")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+
+            val arr = executeSupabaseArray(request)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    add(parsePlayerProfile(obj))
+                }
+            }
+        }
+    }
+
+    suspend fun upsertSupabaseCharacter(
+        accessToken: String,
+        record: SupabaseCharacterRecord,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<SupabaseCharacterRecord> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val payload = JSONObject().apply {
+                put("id", record.id)
+                put("name", record.name)
+                put("greeting", record.greeting)
+                put("system_prompt", record.systemPrompt)
+                put("is_public", record.isPublic)
+                put("creator_id", record.creatorId)
+                put("creator_name", record.creatorName.removePrefix("@"))
+                put("accent_color_hex", record.accentColorHex)
+                put("voice_preset", record.voicePreset)
+            }
+
+            var lastError: Throwable? = null
+            // Adapt cleanly if Supabase schema omits optional columns or uses Indonesian column aliases
+            for (attempt in 0 until 8) {
+                val request = Request.Builder()
+                    .url("$cleanUrl/rest/v1/karakter?on_conflict=id")
+                    .header("apikey", anonKey)
+                    .header("Authorization", "Bearer ${accessToken.trim()}")
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .header("Prefer", "resolution=merge-duplicates,return=representation")
+                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
+
+                try {
+                    val arr = executeSupabaseArray(request)
+                    return@runCatching if (arr.length() > 0) {
+                        parseCharacterRecord(arr.getJSONObject(0))
+                    } else {
+                        record
+                    }
+                } catch (e: BackendApiException) {
+                    lastError = e
+                    val missingCol = extractMissingColumnName(e.message)
+                    if (missingCol != null && payload.has(missingCol)) {
+                        payload.remove(missingCol)
+                        when (missingCol) {
+                            "name" -> if (!payload.has("nama")) payload.put("nama", record.name)
+                            "system_prompt" -> if (!payload.has("deskripsi")) payload.put("deskripsi", record.systemPrompt)
+                            "greeting" -> if (!payload.has("sapaan")) payload.put("sapaan", record.greeting)
+                        }
+                        continue
+                    }
+                    throw e
+                }
+            }
+            throw (lastError ?: IllegalStateException("Gagal menyimpan karakter ke Supabase."))
+        }
+    }
+
+    suspend fun fetchCharactersByCreator(
+        creatorId: String,
+        creatorUsername: String? = null,
+        onlyPublic: Boolean = true,
+        accessToken: String? = null,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<List<SupabaseCharacterRecord>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val bearer = accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+
+            val results = mutableListOf<SupabaseCharacterRecord>()
+            if (creatorId.isNotBlank()) {
+                results.addAll(
+                    queryKarakterWithOptionalPublicFilter(
+                        cleanUrl = cleanUrl,
+                        anonKey = anonKey,
+                        bearer = bearer,
+                        filterParam = "creator_id=eq.${Uri.encode(creatorId.trim())}",
+                        onlyPublic = onlyPublic
+                    )
+                )
+            }
+
+            val cleanUsername = creatorUsername?.trim()?.removePrefix("@").orEmpty()
+            if (results.isEmpty() && cleanUsername.isNotBlank()) {
+                results.addAll(
+                    queryKarakterWithOptionalPublicFilter(
+                        cleanUrl = cleanUrl,
+                        anonKey = anonKey,
+                        bearer = bearer,
+                        filterParam = "creator_name=ilike.${Uri.encode(cleanUsername)}",
+                        onlyPublic = onlyPublic
+                    )
+                )
+            }
+
+            results.distinctBy { it.id }
+        }
+    }
+
+    private fun queryKarakterWithOptionalPublicFilter(
+        cleanUrl: String,
+        anonKey: String,
+        bearer: String,
+        filterParam: String,
+        onlyPublic: Boolean
+    ): List<SupabaseCharacterRecord> {
+        val primaryUrl = buildString {
+            append("$cleanUrl/rest/v1/karakter?$filterParam")
+            if (onlyPublic) append("&is_public=eq.true")
+            append("&select=*&limit=50")
+        }
+        val req = Request.Builder()
+            .url(primaryUrl)
+            .header("apikey", anonKey)
+            .header("Authorization", "Bearer $bearer")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+
+        val arr = try {
+            executeSupabaseArray(req)
+        } catch (e: BackendApiException) {
+            if (onlyPublic && (e.message.contains("is_public", ignoreCase = true) || e.code == "42703")) {
+                val fallbackReq = Request.Builder()
+                    .url("$cleanUrl/rest/v1/karakter?$filterParam&select=*&limit=50")
+                    .header("apikey", anonKey)
+                    .header("Authorization", "Bearer $bearer")
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                executeSupabaseArray(fallbackReq)
+            } else {
+                throw e
+            }
+        }
+
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                add(parseCharacterRecord(obj))
+            }
         }
     }
 
     suspend fun fetchSupabaseSaldo(
         userId: String,
-        supabaseUrl: String = "https://xnsohvlefwysrmvjfruf.supabase.co",
-        anonKey: String = "sb_publishable_YXjIpOWEF0BoZ4eD2ogh_Q_SVOxIY5M"
+        accessToken: String? = null,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
     ): Result<SupabaseSaldoResult?> = withContext(Dispatchers.IO) {
         runCatching {
-            val cleanUrl = supabaseUrl.trim().trimEnd('/')
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
             val encodedUserId = Uri.encode(userId.trim())
+            val bearer = accessToken?.takeIf { it.isNotBlank() } ?: anonKey
             val targetUrl = "$cleanUrl/rest/v1/saldo_pengguna?user_id=eq.$encodedUserId&select=*"
             val request = Request.Builder()
                 .url(targetUrl)
                 .header("apikey", anonKey)
-                .header("Authorization", "Bearer $anonKey")
+                .header("Authorization", "Bearer $bearer")
                 .header("Accept", "application/json")
                 .get()
                 .build()
 
-            client.newCall(request).execute().use { resp ->
-                val bodyStr = resp.body?.string().orEmpty().trim()
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("Supabase error (HTTP ${resp.code}): $bodyStr")
+            val arr = executeSupabaseArray(request)
+            if (arr.length() == 0) {
+                null
+            } else {
+                val obj = arr.getJSONObject(0)
+                val rawDiamonds = when {
+                    obj.has("diamonds") && !obj.isNull("diamonds") -> obj.optInt("diamonds", 0)
+                    obj.has("berlian") && !obj.isNull("berlian") -> obj.optInt("berlian", 0)
+                    else -> 0
                 }
-                val arr = JSONArray(bodyStr)
-                if (arr.length() == 0) {
-                    null
-                } else {
-                    val obj = arr.getJSONObject(0)
-                    val rawDiamonds = if (obj.has("diamonds")) obj.optInt("diamonds", 0) else obj.optInt("berlian", 0)
-                    SupabaseSaldoResult(
-                        userId = obj.optString("user_id", userId),
-                        diamonds = rawDiamonds,
-                        updatedAt = obj.optString("updated_at").takeIf { it.isNotBlank() }
-                    )
-                }
-            }
-        }
-    }
-
-    suspend fun spendOrUnlockItem(
-        baseUrl: String,
-        token: String,
-        amount: Int,
-        itemKey: String?,
-        actionLabel: String
-    ): Result<ServerSpendResponse> = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply {
-            put("amount", amount)
-            if (!itemKey.isNullOrBlank()) put("itemKey", itemKey)
-            put("actionLabel", actionLabel)
-        }
-        postJson(baseUrl, "/api/account/spend", body, bearerToken = token).mapCatching { json ->
-            val accountJson = json.optJSONObject("account")
-                ?: throw IllegalStateException("Data akun dari server tidak lengkap.")
-            ServerSpendResponse(
-                freeForVip = json.optBoolean("freeForVip", false),
-                costPaid = json.optInt("costPaid", amount),
-                balance = json.optInt("balance", 0),
-                unlimited = json.optBoolean("unlimited", false),
-                account = parseAccount(accountJson)
-            )
-        }
-    }
-
-    suspend fun claimMission(
-        baseUrl: String,
-        token: String,
-        missionType: String
-    ): Result<ServerMissionResponse> = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply { put("missionType", missionType) }
-        postJson(baseUrl, "/api/account/mission", body, bearerToken = token).mapCatching { json ->
-            val accountJson = json.optJSONObject("account")
-                ?: throw IllegalStateException("Data akun dari server tidak lengkap.")
-            ServerMissionResponse(
-                reward = json.optInt("reward", 0),
-                account = parseAccount(accountJson)
-            )
-        }
-    }
-
-    suspend fun getCreatorProfile(
-        baseUrl: String,
-        token: String?,
-        accountId: String
-    ): Result<CreatorProfileSnapshot> = withContext(Dispatchers.IO) {
-        getJson(baseUrl, "/api/creator/profile?accountId=${Uri.encode(accountId)}", bearerToken = token).mapCatching { json ->
-            val cJson = json.optJSONObject("creator") ?: throw IllegalStateException("Profil kreator tidak ditemukan.")
-            parseCreatorProfile(cJson)
-        }
-    }
-
-    suspend fun searchCreators(
-        baseUrl: String,
-        token: String?,
-        query: String
-    ): Result<List<CreatorProfileSnapshot>> = withContext(Dispatchers.IO) {
-        getJson(baseUrl, "/api/creator/search?query=${Uri.encode(query)}", bearerToken = token).mapCatching { json ->
-            val arr = json.optJSONArray("creators") ?: JSONArray()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    add(parseCreatorProfile(obj))
-                }
-            }
-        }
-    }
-
-    suspend fun toggleCreatorSubscribe(
-        baseUrl: String,
-        token: String,
-        targetAccountId: String
-    ): Result<ServerSubscribeResponse> = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply { put("targetAccountId", targetAccountId) }
-        postJson(baseUrl, "/api/creator/subscribe", body, bearerToken = token).mapCatching { json ->
-            ServerSubscribeResponse(
-                isSubscribed = json.optBoolean("isSubscribed", false),
-                subscribersCount = json.optInt("subscribersCount", 0)
-            )
-        }
-    }
-
-    suspend fun transferDiamonds(
-        baseUrl: String,
-        token: String,
-        targetAccountId: String,
-        amount: Int,
-        message: String? = null
-    ): Result<ServerTransferResponse> = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply {
-            put("targetAccountId", targetAccountId)
-            put("amount", amount)
-            if (!message.isNullOrBlank()) put("message", message.trim())
-        }
-        postJson(baseUrl, "/api/account/transfer", body, bearerToken = token).mapCatching { json ->
-            val recipientObj = json.optJSONObject("recipient")
-            val senderObj = json.optJSONObject("sender")
-            ServerTransferResponse(
-                amount = json.optInt("amount", amount),
-                senderBalance = json.optInt("senderBalance", 0),
-                recipientAccountId = recipientObj?.optString("accountId") ?: targetAccountId,
-                recipientDisplayName = recipientObj?.optString("displayName") ?: targetAccountId,
-                sender = senderObj?.let { parseAccount(it) }
-            )
-        }
-    }
-
-    private fun parseCreatorProfile(obj: JSONObject): CreatorProfileSnapshot {
-        val charsArr = obj.optJSONArray("characters") ?: JSONArray()
-        val chars = buildList {
-            for (i in 0 until charsArr.length()) {
-                val o = charsArr.optJSONObject(i) ?: continue
-                add(
-                    CreatorCharacterItem(
-                        id = o.optString("id"),
-                        name = o.optString("name"),
-                        tagline = o.optString("tagline"),
-                        viewsCount = o.optInt("viewsCount", 0),
-                        playsCount = o.optInt("playsCount", 0),
-                        isPublic = o.optBoolean("isPublic", true)
-                    )
+                SupabaseSaldoResult(
+                    userId = obj.optString("user_id", userId),
+                    diamonds = rawDiamonds.coerceAtLeast(0),
+                    updatedAt = obj.optString("updated_at").takeIf { it.isNotBlank() }
                 )
             }
         }
+    }
 
-        val momentsArr = obj.optJSONArray("moments") ?: JSONArray()
-        val moments = buildList {
-            for (i in 0 until momentsArr.length()) {
-                val o = momentsArr.optJSONObject(i) ?: continue
-                add(
-                    CreatorMomentItem(
-                        id = o.optString("id"),
-                        title = o.optString("title"),
-                        timeAgo = o.optString("timeAgo"),
-                        likesCount = o.optInt("likesCount", 0)
-                    )
-                )
+    suspend fun upsertSupabaseSaldo(
+        userId: String,
+        diamonds: Int,
+        accessToken: String? = null,
+        supabaseUrl: String = DiamondEconomy.SUPABASE_URL,
+        anonKey: String = DiamondEconomy.SUPABASE_ANON_KEY
+    ): Result<SupabaseSaldoResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = cleanSupabaseUrl(supabaseUrl)
+            val cleanUserId = userId.trim()
+            val bounded = diamonds.coerceAtLeast(0)
+            val bearer = accessToken?.takeIf { it.isNotBlank() } ?: anonKey
+            val payload = JSONObject().apply {
+                put("user_id", cleanUserId)
+                put("diamonds", bounded)
+                put("berlian", bounded)
             }
+
+            var lastErr: Throwable? = null
+            for (attempt in 0 until 3) {
+                val request = Request.Builder()
+                    .url("$cleanUrl/rest/v1/saldo_pengguna?on_conflict=user_id")
+                    .header("apikey", anonKey)
+                    .header("Authorization", "Bearer $bearer")
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .header("Prefer", "resolution=merge-duplicates,return=representation")
+                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .build()
+
+                try {
+                    val arr = executeSupabaseArray(request)
+                    if (arr.length() > 0) {
+                        val obj = arr.getJSONObject(0)
+                        val bal = if (obj.has("diamonds")) obj.optInt("diamonds", bounded) else obj.optInt("berlian", bounded)
+                        return@runCatching SupabaseSaldoResult(
+                            userId = obj.optString("user_id", cleanUserId),
+                            diamonds = bal.coerceAtLeast(0),
+                            updatedAt = obj.optString("updated_at").takeIf { it.isNotBlank() }
+                        )
+                    }
+                    return@runCatching SupabaseSaldoResult(cleanUserId, bounded, null)
+                } catch (e: BackendApiException) {
+                    lastErr = e
+                    val missingCol = extractMissingColumnName(e.message)
+                    if (missingCol != null && payload.has(missingCol)) {
+                        payload.remove(missingCol)
+                        continue
+                    }
+                    throw e
+                }
+            }
+            throw (lastErr ?: IllegalStateException("Gagal menyinkronkan saldo ke Supabase."))
+        }
+    }
+
+    private fun parseAuthResponse(
+        json: JSONObject,
+        fallbackEmail: String?,
+        fallbackUsername: String?,
+        fallbackDisplayName: String?,
+        fallbackUserId: String?
+    ): SupabaseAuthSession {
+        val accessToken = json.optString("access_token").trim().takeIf { it.isNotEmpty() }
+        val refreshToken = json.optString("refresh_token").trim().takeIf { it.isNotEmpty() }
+        val userObj = json.optJSONObject("user") ?: json
+        val authUserId = userObj.optString("id").trim()
+        val email = userObj.optString("email").trim().takeIf { it.isNotEmpty() } ?: fallbackEmail
+        val meta = userObj.optJSONObject("user_metadata") ?: JSONObject()
+
+        val metaVelvetId = meta.optString("velvet_user_id").trim().takeIf { it.isNotEmpty() }
+        val resolvedVelvetId = when {
+            email.equals(AppSettings.OWNER_EMAIL, ignoreCase = true) -> AppSettings.OWNER_ACCOUNT_ID
+            !metaVelvetId.isNullOrBlank() -> metaVelvetId
+            !fallbackUserId.isNullOrBlank() -> fallbackUserId.trim()
+            authUserId.isNotEmpty() -> deriveVelvetUserId(authUserId, email)
+            else -> fallbackUserId ?: "VC-104829"
         }
 
-        val groupsArr = obj.optJSONArray("groups") ?: JSONArray()
-        val groups = buildList {
-            for (i in 0 until groupsArr.length()) {
-                val o = groupsArr.optJSONObject(i) ?: continue
-                add(
-                    CreatorGroupItem(
-                        id = o.optString("id"),
-                        title = o.optString("title"),
-                        topic = o.optString("topic"),
-                        membersCount = o.optInt("membersCount", 0)
-                    )
-                )
-            }
-        }
+        val resolvedUsername = meta.optString("username").trim().takeIf { it.isNotEmpty() } ?: fallbackUsername
+        val resolvedDisplay = meta.optString("nama_tampilan").trim().takeIf { it.isNotEmpty() }
+            ?: meta.optString("full_name").trim().takeIf { it.isNotEmpty() }
+            ?: meta.optString("name").trim().takeIf { it.isNotEmpty() }
+            ?: fallbackDisplayName
 
-        return CreatorProfileSnapshot(
-            accountId = obj.optString("accountId"),
-            displayName = obj.optString("displayName"),
-            username = obj.optString("username").takeIf { it.isNotBlank() },
-            bio = obj.optString("bio"),
-            photoUrl = obj.optString("photoUrl").takeIf { it.isNotBlank() },
-            vipOwner = obj.optBoolean("vipOwner", false),
-            subscribersCount = obj.optInt("subscribersCount", 0),
-            isSubscribed = obj.optBoolean("isSubscribed", false),
-            charactersCount = obj.optInt("charactersCount", chars.size),
-            characters = chars,
-            moments = moments,
-            groups = groups
+        return SupabaseAuthSession(
+            accessToken = accessToken,
+            refreshToken = refreshToken,
+            authUserId = authUserId,
+            email = email,
+            velvetUserId = resolvedVelvetId,
+            username = resolvedUsername,
+            displayName = resolvedDisplay,
+            emailConfirmationRequired = accessToken == null
         )
     }
 
-    private fun resolveValidatedUrl(baseUrl: String, path: String): String {
-        val cleanBase = baseUrl.trim().trimEnd('/')
-        if (cleanBase.isEmpty()) {
-            throw IllegalArgumentException("URL server akun belum diatur.")
-        }
-        val uri = URI(cleanBase)
-        val scheme = uri.scheme?.lowercase().orEmpty()
-        val host = uri.host?.lowercase().orEmpty()
-        val isLocalLoopback = host == "10.0.2.2" || host == "127.0.0.1" || host == "localhost"
-        if (scheme != "https" && !(scheme == "http" && isLocalLoopback)) {
-            throw IllegalArgumentException("URL server harus memakai HTTPS (kecuali localhost / 10.0.2.2).")
-        }
-        return "$cleanBase$path"
+    private fun parsePlayerProfile(obj: JSONObject): SupabasePlayerProfile {
+        val userId = obj.optString("user_id").trim()
+        val username = obj.optString("username").trim().removePrefix("@")
+        val display = obj.optString("nama_tampilan").trim().ifBlank { username.ifBlank { userId } }
+        return SupabasePlayerProfile(
+            userId = userId,
+            username = username,
+            namaTampilan = display
+        )
     }
 
-    private fun getJson(
-        baseUrl: String,
-        path: String,
-        bearerToken: String?
-    ): Result<JSONObject> = runCatching {
-        val fullUrl = resolveValidatedUrl(baseUrl, path)
-        val reqBuilder = Request.Builder().url(fullUrl).get()
-        if (!bearerToken.isNullOrBlank()) {
-            reqBuilder.header("Authorization", "Bearer ${bearerToken.trim()}")
-        }
-        executeRequest(reqBuilder.build(), baseUrl)
+    private fun parseCharacterRecord(obj: JSONObject): SupabaseCharacterRecord {
+        val id = obj.optString("id").trim()
+        val name = obj.optString("name").trim().ifBlank { obj.optString("nama").trim() }.ifBlank { "Karakter" }
+        val greeting = obj.optString("greeting").trim()
+            .ifBlank { obj.optString("sapaan").trim() }
+            .ifBlank { obj.optString("tagline").trim() }
+        val prompt = obj.optString("system_prompt").trim()
+            .ifBlank { obj.optString("deskripsi").trim() }
+            .ifBlank { obj.optString("description").trim() }
+        val isPublic = if (obj.has("is_public")) obj.optBoolean("is_public", true) else true
+        val creatorId = obj.optString("creator_id").trim()
+        val creatorName = obj.optString("creator_name").trim().removePrefix("@")
+        val accent = if (obj.has("accent_color_hex")) obj.optLong("accent_color_hex", 0xFF38BDF8L) else 0xFF38BDF8L
+        val voicePreset = obj.optString("voice_preset").trim().ifBlank { "MANJA_LEMBUT" }
+        val updatedAt = obj.optString("updated_at").trim().takeIf { it.isNotEmpty() }
+        return SupabaseCharacterRecord(
+            id = id,
+            name = name,
+            greeting = greeting,
+            systemPrompt = prompt,
+            isPublic = isPublic,
+            creatorId = creatorId,
+            creatorName = creatorName,
+            accentColorHex = accent,
+            voicePreset = voicePreset,
+            updatedAt = updatedAt
+        )
     }
 
-    private fun postJson(
-        baseUrl: String,
-        path: String,
-        body: JSONObject,
-        bearerToken: String?
-    ): Result<JSONObject> = runCatching {
-        val fullUrl = resolveValidatedUrl(baseUrl, path)
-        val reqBuilder = Request.Builder()
-            .url(fullUrl)
-            .post(body.toString().toRequestBody(jsonMediaType))
-        if (!bearerToken.isNullOrBlank()) {
-            reqBuilder.header("Authorization", "Bearer ${bearerToken.trim()}")
+    private fun cleanSupabaseUrl(raw: String): String {
+        val clean = raw.trim().trimEnd('/')
+        require(clean.startsWith("https://", ignoreCase = true)) {
+            "URL Supabase harus menggunakan HTTPS."
         }
-        executeRequest(reqBuilder.build(), baseUrl)
+        return clean
     }
 
-    private fun executeRequest(request: Request, baseUrl: String): JSONObject {
+    private fun executeSupabaseObject(request: Request): JSONObject {
+        val (statusCode, raw) = performRequest(request)
+        val parsed = runCatching { JSONObject(raw) }.getOrNull()
+        if (statusCode !in 200..299) {
+            throw buildSupabaseException(statusCode, raw, parsed)
+        }
+        return parsed ?: throw BackendApiException(
+            statusCode = statusCode,
+            code = "MALFORMED_JSON",
+            message = "Respon Supabase tidak dapat dibaca."
+        )
+    }
+
+    private fun executeSupabaseArray(request: Request): JSONArray {
+        val (statusCode, raw) = performRequest(request)
+        if (statusCode !in 200..299) {
+            val parsedObj = runCatching { JSONObject(raw) }.getOrNull()
+            throw buildSupabaseException(statusCode, raw, parsedObj)
+        }
+        if (raw.isBlank()) return JSONArray()
+        return if (raw.startsWith("[")) {
+            JSONArray(raw)
+        } else {
+            val obj = runCatching { JSONObject(raw) }.getOrNull()
+            if (obj != null) JSONArray().put(obj) else JSONArray()
+        }
+    }
+
+    private fun performRequest(request: Request): Pair<Int, String> {
         val response = try {
             client.newCall(request).execute()
         } catch (e: IOException) {
             throw BackendApiException(
                 statusCode = 0,
                 code = "NETWORK_ERROR",
-                message = "Tidak dapat terhubung ke server akun ($baseUrl). Periksa URL server atau koneksi internet."
+                message = "Tidak dapat terhubung ke Supabase. Periksa koneksi internet Anda."
             )
         }
-
         return response.use { resp ->
-            val raw = resp.body?.string().orEmpty().trim()
-            if (resp.code in 300..399) {
-                throw BackendApiException(
-                    statusCode = resp.code,
-                    code = "REDIRECT_ERROR",
-                    message = "Server dialihkan (HTTP ${resp.code}). Pastikan URL backend mengarah langsung ke API Node.js, bukan web proxy."
-                )
-            }
-
-            if (raw.startsWith("<") || (!raw.startsWith("{") && !raw.startsWith("["))) {
-                throw BackendApiException(
-                    statusCode = resp.code,
-                    code = "INVALID_RESPONSE_FORMAT",
-                    message = "Server mengembalikan format non-JSON (HTTP ${resp.code}). Periksa apakah URL backend di Pengaturan sudah tepat."
-                )
-            }
-
-            val parsed = runCatching { JSONObject(raw) }.getOrNull()
-                ?: throw BackendApiException(
-                    statusCode = resp.code,
-                    code = "MALFORMED_JSON",
-                    message = "Respon server tidak dapat dibaca sebagai format JSON."
-                )
-
-            val isOk = parsed.optBoolean("ok", resp.isSuccessful)
-            if (!resp.isSuccessful || !isOk) {
-                val errCode = parsed.optString("code").ifBlank { "HTTP_${resp.code}" }
-                val errMsg = parsed.optString("error").ifBlank {
-                    "Permintaan server gagal (HTTP ${resp.code})."
-                }
-                throw BackendApiException(resp.code, errCode, errMsg)
-            }
-            parsed
+            resp.code to (resp.body?.string().orEmpty().trim())
         }
     }
 
-    private fun parseAccount(json: JSONObject): ServerAccountSnapshot {
-        val ownedSet = mutableSetOf<String>()
-        val ownedArr = json.optJSONArray("ownedItems")
-        if (ownedArr != null) {
-            for (i in 0 until ownedArr.length()) {
-                val v = ownedArr.optString(i).trim()
-                if (v.isNotEmpty()) ownedSet.add(v)
-            }
+    private fun buildSupabaseException(
+        statusCode: Int,
+        rawBody: String,
+        parsed: JSONObject?
+    ): BackendApiException {
+        val errCode = parsed?.optString("code").orEmpty()
+            .ifBlank { parsed?.optString("error_code").orEmpty() }
+            .ifBlank { "HTTP_$statusCode" }
+        val rawMsg = parsed?.optString("msg").orEmpty()
+            .ifBlank { parsed?.optString("error_description").orEmpty() }
+            .ifBlank { parsed?.optString("message").orEmpty() }
+            .ifBlank { parsed?.optString("error").orEmpty() }
+            .ifBlank { rawBody.ifBlank { "Permintaan Supabase gagal (HTTP $statusCode)." } }
+
+        val friendly = translateSupabaseError(errCode, rawMsg, statusCode)
+        return BackendApiException(statusCode, errCode, friendly)
+    }
+
+    private fun translateSupabaseError(code: String, rawMsg: String, statusCode: Int): String {
+        val lower = rawMsg.lowercase(Locale.US)
+        return when {
+            code == "23505" || lower.contains("duplicate key") || lower.contains("already exists") ->
+                if (lower.contains("username")) {
+                    "Username tersebut sudah digunakan. Silakan pilih username lain."
+                } else {
+                    "Data akun atau username sudah terdaftar."
+                }
+            lower.contains("user already registered") || lower.contains("already been registered") ->
+                "Email sudah terdaftar. Silakan masuk dengan akun Anda."
+            lower.contains("invalid login credentials") ->
+                "Email atau kata sandi salah."
+            lower.contains("email not confirmed") ->
+                "Email belum dikonfirmasi. Buka email Anda lalu klik tautan verifikasi."
+            lower.contains("password should be at least") ->
+                "Kata sandi minimal 6 karakter."
+            lower.contains("unable to validate email") || lower.contains("invalid email") ->
+                "Format email tidak valid."
+            code == "42501" || lower.contains("permission denied") || lower.contains("row-level security") ->
+                "Akses ditolak ($statusCode): silakan masuk ke akun VelvetChat atau periksa izin tabel Supabase."
+            else -> rawMsg
         }
+    }
 
-        val redeemedSet = mutableSetOf<String>()
-        val redeemedArr = json.optJSONArray("redeemedCodes")
-        if (redeemedArr != null) {
-            for (i in 0 until redeemedArr.length()) {
-                val v = redeemedArr.optString(i).trim()
-                if (v.isNotEmpty()) redeemedSet.add(v)
-            }
-        }
-
-        val historyArr = json.optJSONArray("history") ?: JSONArray()
-        val historyList = parseHistoryArray(historyArr)
-
-        val missionsJson = json.optJSONObject("dailyMissions") ?: JSONObject()
-        val missions = ServerDailyMissions(
-            dateKey = missionsJson.optString("dateKey"),
-            loginClaimed = missionsJson.optBoolean("loginClaimed", false),
-            chatClaimed = missionsJson.optBoolean("chatClaimed", false),
-            exportClaimed = missionsJson.optBoolean("exportClaimed", false)
-        )
-
-        return ServerAccountSnapshot(
-            accountId = json.optString("accountId").trim(),
-            username = json.optString("username").trim().takeIf { it.isNotEmpty() },
-            email = json.optString("email").trim().takeIf { it.isNotEmpty() },
-            displayName = json.optString("displayName").trim().takeIf { it.isNotEmpty() },
-            photoUrl = json.optString("photoUrl").trim().takeIf { it.isNotEmpty() },
-            authProvider = json.optString("authProvider").trim().ifBlank { "local" },
-            balance = json.optInt("balance", 0).coerceAtLeast(0),
-            vipOwner = json.optBoolean("vipOwner", false),
-            unlimitedDiamonds = json.optBoolean("unlimitedDiamonds", false),
-            featuresUnlocked = json.optBoolean("featuresUnlocked", false),
-            adultModePurchased = json.optBoolean("adultModePurchased", false),
-            adultModeExpiresAtMillis = json.optLong("adultModeExpiresAtMillis", 0L),
-            ownedItems = ownedSet,
-            redeemedCodes = redeemedSet,
-            history = historyList,
-            dailyMissions = missions,
-            rawHistoryJson = historyArr.toString()
-        )
+    private fun extractMissingColumnName(message: String): String? {
+        val match = Regex("Could not find the '([^']+)' column", RegexOption.IGNORE_CASE).find(message)
+        return match?.groupValues?.getOrNull(1)
     }
 
     companion object {
+        fun deriveVelvetUserId(authUserId: String, email: String?): String {
+            if (email != null && email.trim().equals(AppSettings.OWNER_EMAIL, ignoreCase = true)) {
+                return AppSettings.OWNER_ACCOUNT_ID
+            }
+            val seed = "${authUserId.trim()}:${email?.trim()?.lowercase(Locale.US).orEmpty()}"
+            val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
+            val rawInt = ((digest[0].toInt() and 0x7F) shl 24) or
+                ((digest[1].toInt() and 0xFF) shl 16) or
+                ((digest[2].toInt() and 0xFF) shl 8) or
+                (digest[3].toInt() and 0xFF)
+            var num = 100000 + (rawInt % 900000)
+            if ("VC-$num".equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)) {
+                num = if (num >= 999999) 100000 else num + 1
+            }
+            return "VC-$num"
+        }
+
         fun parseHistoryJson(rawJson: String): List<ServerHistoryEntry> {
             if (rawJson.isBlank()) return emptyList()
             val arr = runCatching { JSONArray(rawJson) }.getOrNull() ?: return emptyList()

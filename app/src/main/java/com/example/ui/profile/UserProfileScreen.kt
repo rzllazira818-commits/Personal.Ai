@@ -701,6 +701,16 @@ private fun UserProfileHeaderCard(
                         overflow = TextOverflow.Ellipsis
                     )
 
+                    if (!uiState.accountUsername.isNullOrBlank()) {
+                        Text(
+                            text = "@${uiState.accountUsername}",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -846,18 +856,18 @@ private fun UserProfileHeaderCard(
                                 )
                                 Text(
                                     text = when {
-                                        uiState.isBackendSynced && uiState.isGoogleSignedIn -> "Akun Google Tersinkron Server"
-                                        uiState.isBackendSynced -> "Akun VelvetChat Tersinkron Server"
+                                        uiState.isBackendSynced && uiState.isGoogleSignedIn -> "Akun Google Tersinkron Supabase"
+                                        uiState.isBackendSynced -> "Akun VelvetChat Tersinkron Supabase"
                                         uiState.isOwnerBypass -> "Status VIP Aktif"
-                                        else -> "Sinkronisasi Akun & Diamond"
+                                        else -> "Sinkronisasi Akun & Profil Supabase"
                                     },
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            val identityLine = uiState.accountEmail
+                            val identityLine = uiState.accountUsername?.let { "@$it" }
+                                ?: uiState.accountEmail
                                 ?: uiState.googleEmail
-                                ?: uiState.accountUsername?.let { "@$it" }
                             Text(
                                 text = when {
                                     !identityLine.isNullOrBlank() ->
@@ -931,7 +941,7 @@ private fun UserProfileHeaderCard(
                     }
 
                     Text(
-                        text = "Saldo Diamond, riwayat top-up/redeem & item akun tersimpan di server. Karakter, obrolan & ingatan tetap tersimpan lokal di perangkat (.velvet).",
+                        text = "Saldo Diamond, profil publik (@username), dan karakter buatan Anda tersinkron di Supabase. Riwayat obrolan & ingatan tetap tersimpan aman secara lokal.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

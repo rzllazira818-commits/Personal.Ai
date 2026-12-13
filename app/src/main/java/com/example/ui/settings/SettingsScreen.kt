@@ -808,7 +808,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // Server Sync URL Card (Account, Diamond, History & Items)
+                // Supabase Sync Card (Account, Diamond, Profile & Public Characters)
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -832,81 +832,48 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Server Akun & Sinkronisasi Diamond",
+                                    text = "Sinkronisasi Akun & Saldo (Supabase)",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                             }
                         }
 
                         Text(
-                            text = "Terpisah dari Kode Akses AI. Digunakan untuk menyimpan saldo Diamond, riwayat top-up/redeem, dan item akun agar aman saat ganti perangkat.",
+                            text = "Terhubung langsung ke cloud Supabase VelvetChat untuk autentikasi akun, profil publik, daftar karakter kreator, dan saldo Diamond tanpa konfigurasi server manual.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        OutlinedTextField(
-                            value = uiState.backendUrlInput,
-                            onValueChange = viewModel::onBackendUrlInputChange,
-                            label = { Text("URL Backend Node.js") },
-                            placeholder = { Text("https://velvetchat-api.azurewebsites.net") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                            ),
+                        Button(
+                            onClick = viewModel::syncAccountNow,
+                            enabled = uiState.isBackendSynced && !uiState.isSyncingBackend,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("backend_url_input")
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                .height(48.dp)
+                                .testTag("sync_backend_now_button")
                         ) {
-                            Button(
-                                onClick = viewModel::saveBackendUrl,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("save_backend_url_button")
-                            ) {
+                            if (uiState.isSyncingBackend) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Menyinkronkan...")
+                            } else {
                                 Icon(
-                                    imageVector = Icons.Rounded.Save,
+                                    imageVector = Icons.Rounded.Refresh,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Simpan URL")
-                            }
-
-                            FilledTonalButton(
-                                onClick = viewModel::syncAccountNow,
-                                enabled = uiState.isBackendSynced && !uiState.isSyncingBackend,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("sync_backend_now_button")
-                            ) {
-                                if (uiState.isSyncingBackend) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Sinkronkan")
-                                }
+                                Text(
+                                    if (uiState.isBackendSynced) {
+                                        "Sinkronkan Sekarang"
+                                    } else {
+                                        "Masuk Akun di Tab Profil untuk Sinkronisasi"
+                                    }
+                                )
                             }
                         }
 
@@ -937,7 +904,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // Hybrid Local + Server Storage Privacy Info Card
+                // Hybrid Local + Supabase Storage Privacy Info Card
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -957,11 +924,11 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Penyimpanan Lokal & Sinkronisasi Akun",
+                                text = "Penyimpanan Lokal & Sinkronisasi Supabase",
                                 style = MaterialTheme.typography.titleSmall
                             )
                             Text(
-                                text = "Karakter, riwayat obrolan, ingatan, dan Kode Akses AI tetap tersimpan lokal di perangkat Anda (mendukung ekspor/impor .velvet). Saat login akun aktif, saldo Diamond, riwayat top-up/redeem, dan item akun tersinkron aman di server.",
+                                text = "Riwayat obrolan, ingatan pribadi, dan Kode Akses AI tetap tersimpan aman di perangkat Anda (mendukung ekspor/impor .velvet). Saat masuk akun VelvetChat, profil publik (@username), saldo Diamond, dan karakter Anda tersinkron aman ke Supabase tanpa membagikan email atau kata sandi ke publik.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

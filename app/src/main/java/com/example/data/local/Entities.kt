@@ -68,6 +68,8 @@ data class CharacterEntity(
     val phoneStateJson: String? = null,
     val phoneSummary: String? = null,
     val isPublic: Boolean = false,
+    val creatorId: String = "",
+    val creatorName: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

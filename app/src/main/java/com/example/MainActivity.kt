@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PersonSearch
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +61,10 @@ import com.example.ui.memory.CharacterMemoryScreen
 import com.example.ui.memory.CharacterMemoryViewModel
 import com.example.ui.phone.CharacterPhoneScreen
 import com.example.ui.phone.CharacterPhoneViewModel
+import com.example.ui.players.FindPlayersScreen
+import com.example.ui.players.FindPlayersViewModel
+import com.example.ui.players.PlayerDetailScreen
+import com.example.ui.players.PlayerDetailViewModel
 import com.example.ui.profile.CharacterProfileScreen
 import com.example.ui.profile.CharacterProfileViewModel
 import com.example.ui.profile.UserProfileScreen
@@ -71,6 +77,8 @@ import com.example.ui.theme.PersonaAITheme
 
 object AppRoutes {
     const val HOME = "home"
+    const val FIND_PLAYERS = "find_players"
+    const val PLAYER_DETAIL = "player_detail?userId={userId}&username={username}&displayName={displayName}"
     const val USER_PROFILE = "user_profile"
     const val SETTINGS = "settings"
     const val DIAMOND_SHOP = "diamond_shop"
@@ -81,6 +89,17 @@ object AppRoutes {
     const val GACHA = "gacha/{characterId}"
     const val PHONE = "phone/{characterId}"
     const val MEMORY = "memory/{characterId}"
+
+    fun playerDetail(
+        userId: String = "",
+        username: String = "",
+        displayName: String = ""
+    ): String {
+        val uId = Uri.encode(userId.trim())
+        val uName = Uri.encode(username.trim().removePrefix("@"))
+        val dName = Uri.encode(displayName.trim())
+        return "player_detail?userId=$uId&username=$uName&displayName=$dName"
+    }
 
     fun chat(characterId: String): String = "chat/$characterId"
     fun editor(characterId: String? = null): String =
@@ -116,6 +135,7 @@ fun PersonaAppRoot(repository: PersonaRepository) {
         navController.previousBackStackEntry?.destination?.route == AppRoutes.CHAT
     val showTopLevelNav = (currentDestination?.route in setOf(
         AppRoutes.HOME,
+        AppRoutes.FIND_PLAYERS,
         AppRoutes.USER_PROFILE,
         AppRoutes.SETTINGS
     )) && !cameFromChat
@@ -146,6 +166,9 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                         val isHomeSelected = currentDestination?.hierarchy?.any {
                             it.route == AppRoutes.HOME
                         } == true
+                        val isFindPlayersSelected = currentDestination?.hierarchy?.any {
+                            it.route == AppRoutes.FIND_PLAYERS
+                        } == true
                         val isUserProfileSelected = currentDestination?.hierarchy?.any {
                             it.route == AppRoutes.USER_PROFILE
                         } == true
@@ -169,6 +192,24 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             label = { Text("Karakter") },
                             colors = navBarItemColors(),
                             modifier = Modifier.testTag("nav_characters_tab")
+                        )
+
+                        NavigationBarItem(
+                            selected = isFindPlayersSelected,
+                            onClick = { navigateTopLevel(AppRoutes.FIND_PLAYERS) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (isFindPlayersSelected) {
+                                        Icons.Rounded.PersonSearch
+                                    } else {
+                                        Icons.Outlined.PersonSearch
+                                    },
+                                    contentDescription = "Cari Pemain"
+                                )
+                            },
+                            label = { Text("Cari Pemain") },
+                            colors = navBarItemColors(),
+                            modifier = Modifier.testTag("nav_find_players_tab")
                         )
 
                         NavigationBarItem(
@@ -222,6 +263,9 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                         val isHomeSelected = currentDestination?.hierarchy?.any {
                             it.route == AppRoutes.HOME
                         } == true
+                        val isFindPlayersSelected = currentDestination?.hierarchy?.any {
+                            it.route == AppRoutes.FIND_PLAYERS
+                        } == true
                         val isUserProfileSelected = currentDestination?.hierarchy?.any {
                             it.route == AppRoutes.USER_PROFILE
                         } == true
@@ -251,6 +295,30 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             ),
                             modifier = Modifier.testTag("rail_characters_tab")
+                        )
+
+                        NavigationRailItem(
+                            selected = isFindPlayersSelected,
+                            onClick = { navigateTopLevel(AppRoutes.FIND_PLAYERS) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (isFindPlayersSelected) {
+                                        Icons.Rounded.PersonSearch
+                                    } else {
+                                        Icons.Outlined.PersonSearch
+                                    },
+                                    contentDescription = "Cari Pemain"
+                                )
+                            },
+                            label = { Text("Cari Pemain") },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            modifier = Modifier.testTag("rail_find_players_tab")
                         )
 
                         NavigationRailItem(
@@ -331,6 +399,76 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             },
                             onShareJsonUri = { uri, name ->
                                 launchJsonShareChooser(context, uri, name)
+                            },
+                            onOpenCreator = { creatorId, creatorName ->
+                                navController.navigate(
+                                    AppRoutes.playerDetail(
+                                        userId = creatorId,
+                                        username = creatorName
+                                    )
+                                )
+                            }
+                        )
+                    }
+
+                    composable(AppRoutes.FIND_PLAYERS) {
+                        val findPlayersVm: FindPlayersViewModel = viewModel(
+                            factory = FindPlayersViewModel.Factory(repository)
+                        )
+                        FindPlayersScreen(
+                            viewModel = findPlayersVm,
+                            onSelectPlayer = { player ->
+                                navController.navigate(
+                                    AppRoutes.playerDetail(
+                                        userId = player.userId,
+                                        username = player.username,
+                                        displayName = player.namaTampilan
+                                    )
+                                )
+                            },
+                            onOpenProfileAuth = {
+                                navigateTopLevel(AppRoutes.USER_PROFILE)
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = AppRoutes.PLAYER_DETAIL,
+                        arguments = listOf(
+                            navArgument("userId") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                            navArgument("username") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                            navArgument("displayName") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            }
+                        )
+                    ) { entry ->
+                        val userId = entry.arguments?.getString("userId").orEmpty()
+                        val username = entry.arguments?.getString("username").orEmpty()
+                        val displayName = entry.arguments?.getString("displayName").orEmpty()
+                        val playerDetailVm: PlayerDetailViewModel = viewModel(
+                            key = "player_detail_${userId}_${username}",
+                            factory = PlayerDetailViewModel.Factory(
+                                repository = repository,
+                                userId = userId,
+                                username = username,
+                                displayName = displayName
+                            )
+                        )
+                        PlayerDetailScreen(
+                            viewModel = playerDetailVm,
+                            onNavigateBack = { navController.popBackStack() },
+                            onOpenChat = { charId ->
+                                navController.navigate(AppRoutes.chat(charId))
+                            },
+                            onOpenProfileAuth = {
+                                navigateTopLevel(AppRoutes.USER_PROFILE)
                             }
                         )
                     }
@@ -480,6 +618,14 @@ fun PersonaAppRoot(repository: PersonaRepository) {
                             },
                             onOpenDiamondShop = {
                                 navController.navigate(AppRoutes.DIAMOND_SHOP)
+                            },
+                            onOpenCreator = { creatorId, creatorName ->
+                                navController.navigate(
+                                    AppRoutes.playerDetail(
+                                        userId = creatorId,
+                                        username = creatorName
+                                    )
+                                )
                             }
                         )
                     }

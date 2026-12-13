@@ -31,6 +31,8 @@ data class HomeUiState(
     val claimableDailyCount: Int = 0,
     val isCheckingIdPhoto: Boolean = false,
     val adultVerifyError: String? = null,
+    val currentUserAccountId: String = "",
+    val currentUserCreatorLabel: String = "",
     val isLoading: Boolean = true
 )
 
@@ -90,6 +92,8 @@ class HomeViewModel(
             claimableDailyCount = settings.claimableDailyRewardsCount,
             isCheckingIdPhoto = checkingId,
             adultVerifyError = verifyError,
+            currentUserAccountId = settings.userAccountId,
+            currentUserCreatorLabel = (settings.accountUsername ?: settings.userName).removePrefix("@"),
             isLoading = false
         )
     }.stateIn(

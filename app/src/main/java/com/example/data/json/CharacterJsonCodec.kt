@@ -53,6 +53,8 @@ data class ImportedCharacterPayload(
     val voicePitch: Float = VoicePreset.MANJA_LEMBUT.defaultPitch,
     val voiceSpeed: Float = VoicePreset.MANJA_LEMBUT.defaultSpeed,
     val voiceStyleDescription: String = "",
+    val creatorId: String = "",
+    val creatorName: String = "",
     val chatMessages: List<ExportedChatMessage> = emptyList(),
     val memoryProfiles: List<ExportedMemoryProfile> = emptyList(),
     val memoryItems: List<ExportedMemoryItem> = emptyList()
@@ -79,6 +81,12 @@ object CharacterJsonCodec {
             put("voicePitch", character.voicePitch.toDouble())
             put("voiceSpeed", character.voiceSpeed.toDouble())
             put("voiceStyleDescription", character.voiceStyleDescription)
+            if (character.creatorId.isNotBlank()) {
+                put("creatorId", character.creatorId)
+            }
+            if (character.creatorName.isNotBlank()) {
+                put("creatorName", character.creatorName)
+            }
             if (!avatarBase64.isNullOrBlank()) {
                 put("avatarBase64", avatarBase64)
             }
@@ -247,6 +255,9 @@ object CharacterJsonCodec {
                 }
             }
 
+            val creatorId = obj.optString("creatorId").trim()
+            val creatorName = obj.optString("creatorName").trim().removePrefix("@")
+
             ImportedCharacterPayload(
                 name = name,
                 greeting = greeting,
@@ -257,6 +268,8 @@ object CharacterJsonCodec {
                 voicePitch = pitch,
                 voiceSpeed = speed,
                 voiceStyleDescription = voiceStyleDescription,
+                creatorId = creatorId,
+                creatorName = creatorName,
                 chatMessages = parsedMessages,
                 memoryProfiles = parsedProfiles,
                 memoryItems = parsedItems

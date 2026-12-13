@@ -398,24 +398,24 @@ class UserProfileViewModel(
         onSuccess: () -> Unit
     ) {
         if (isAuthLoadingFlow.value) return
-        val cleanId = identifier.trim()
-        if (cleanId.isEmpty() || password.isEmpty()) {
-            authErrorMessageFlow.value = "Masukkan email/username dan kata sandi."
+        val cleanEmail = identifier.trim()
+        if (cleanEmail.isEmpty() || !cleanEmail.contains("@") || password.isEmpty()) {
+            authErrorMessageFlow.value = "Masukkan email yang valid dan kata sandi."
             return
         }
         isAuthLoadingFlow.value = true
         authErrorMessageFlow.value = null
         viewModelScope.launch {
-            val res = repository.loginWithPasswordAndSync(cleanId, password)
+            val res = repository.loginWithPasswordAndSync(cleanEmail, password)
             isAuthLoadingFlow.value = false
             res.fold(
                 onSuccess = { account ->
                     onSuccess()
-                    val label = account.email ?: account.username ?: account.accountId
-                    _snackbarEvents.emit("Berhasil masuk ($label). Saldo Diamond & item akun tersinkron.")
+                    val handle = account.username?.let { "@$it" } ?: account.displayName
+                    _snackbarEvents.emit("Berhasil masuk sebagai $handle (${account.accountId}). Profil & saldo Diamond tersinkron.")
                 },
                 onFailure = { err ->
-                    authErrorMessageFlow.value = err.message ?: "Gagal masuk ke akun VelvetChat."
+                    authErrorMessageFlow.value = err.message ?: "Gagal masuk ke akun Supabase."
                 }
             )
         }
@@ -430,9 +430,18 @@ class UserProfileViewModel(
     ) {
         if (isAuthLoadingFlow.value) return
         val cleanEmail = email.trim()
-        val cleanUsername = username.trim()
-        if (cleanEmail.isEmpty() && cleanUsername.isEmpty()) {
-            authErrorMessageFlow.value = "Isi email atau username untuk mendaftar."
+        val cleanUsername = username.trim().removePrefix("@")
+        val cleanDisplay = displayName.trim().ifBlank { cleanUsername }
+        if (cleanEmail.isEmpty() || !cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+            authErrorMessageFlow.value = "Masukkan alamat email yang valid untuk mendaftar."
+            return
+        }
+        if (cleanUsername.isEmpty() || cleanUsername.contains(" ")) {
+            authErrorMessageFlow.value = "Username wajib diisi tanpa spasi."
+            return
+        }
+        if (!cleanUsername.matches(Regex("^[a-zA-Z0-9_.-]{3,30}$"))) {
+            authErrorMessageFlow.value = "Username harus 3-30 karakter (huruf, angka, _, ., - tanpa spasi)."
             return
         }
         if (password.length < 6) {
@@ -443,16 +452,21 @@ class UserProfileViewModel(
         authErrorMessageFlow.value = null
         viewModelScope.launch {
             val res = repository.registerWithPasswordAndSync(
-                email = cleanEmail.ifBlank { null },
-                username = cleanUsername.ifBlank { null },
+                email = cleanEmail,
+                username = cleanUsername,
                 password = password,
-                displayName = displayName.trim().ifBlank { null }
+                displayName = cleanDisplay
             )
             isAuthLoadingFlow.value = false
             res.fold(
-                onSuccess = { account ->
+                onSuccess = { session ->
                     onSuccess()
-                    _snackbarEvents.emit("Akun ${account.accountId} berhasil dibuat & terhubung ke server!")
+                    if (session.emailConfirmationRequired) {
+                        _snackbarEvents.emit("Pendaftaran berhasil! Silakan cek email ($cleanEmail) untuk verifikasi lalu masuk.")
+                    } else {
+                        val handle = session.username?.let { "@$it" } ?: cleanUsername
+                        _snackbarEvents.emit("Akun ${session.velvetUserId} ($handle) aktif & tersimpan ke Supabase!")
+                    }
                 },
                 onFailure = { err ->
                     authErrorMessageFlow.value = err.message ?: "Gagal mendaftarkan akun baru."
@@ -468,11 +482,12 @@ class UserProfileViewModel(
             val res = repository.refreshAccountStateFromServer()
             isSyncingServerFlow.value = false
             res.fold(
-                onSuccess = {
-                    _snackbarEvents.emit("Saldo Diamond, item & riwayat akun berhasil disinkronkan.")
+                onSuccess = { snapshot ->
+                    val handle = snapshot.username?.let { "@$it" } ?: snapshot.displayName
+                    _snackbarEvents.emit("Tersinkron Supabase: $handle (${snapshot.accountId}) • ${snapshot.balance} 💎.")
                 },
                 onFailure = { err ->
-                    _snackbarEvents.emit(err.message ?: "Gagal menyinkronkan akun dengan server.")
+                    _snackbarEvents.emit(err.message ?: "Gagal menyinkronkan akun dengan Supabase.")
                 }
             )
         }

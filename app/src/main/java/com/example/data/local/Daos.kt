@@ -11,6 +11,9 @@ interface CharacterDao {
     @Query("SELECT * FROM characters ORDER BY updatedAt DESC")
     fun getAllCharacters(): Flow<List<CharacterEntity>>
 
+    @Query("SELECT * FROM characters ORDER BY updatedAt DESC")
+    suspend fun getAllCharactersOnce(): List<CharacterEntity>
+
     @Query("SELECT * FROM characters WHERE id = :id LIMIT 1")
     fun getCharacterById(id: String): Flow<CharacterEntity?>
 

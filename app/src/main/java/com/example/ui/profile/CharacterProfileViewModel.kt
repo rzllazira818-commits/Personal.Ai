@@ -21,6 +21,8 @@ data class CharacterProfileUiState(
     val gachaPoolCount: Int = 0,
     val diamondBalance: Int = 0,
     val claimableDailyCount: Int = 0,
+    val currentUserAccountId: String = "",
+    val currentUserCreatorLabel: String = "",
     val isLoading: Boolean = true
 )
 
@@ -46,6 +48,8 @@ class CharacterProfileViewModel(
             gachaPoolCount = poolCards.size,
             diamondBalance = settings.diamondBalance,
             claimableDailyCount = settings.claimableDailyRewardsCount,
+            currentUserAccountId = settings.userAccountId,
+            currentUserCreatorLabel = (settings.accountUsername ?: settings.userName).removePrefix("@"),
             isLoading = false
         )
     }.stateIn(

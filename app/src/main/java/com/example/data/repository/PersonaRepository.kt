@@ -29,10 +29,12 @@ import com.example.data.preferences.DiamondEconomy
 import com.example.data.preferences.ReplyStyle
 import com.example.data.preferences.SettingsDataStore
 import com.example.auth.GoogleAccountProfile
+import com.example.data.remote.BackendApiException
 import com.example.data.remote.ChatTurnInput
 import com.example.data.remote.GeminiApiService
-import com.example.data.remote.ServerAccountSnapshot
-import com.example.data.remote.ServerDailyMissions
+import com.example.data.remote.SupabaseAuthSession
+import com.example.data.remote.SupabaseCharacterRecord
+import com.example.data.remote.SupabasePlayerProfile
 import com.example.data.remote.VelvetBackendApi
 import com.example.ui.phone.CharacterPhoneGenerator
 import java.io.File
@@ -58,6 +60,14 @@ data class CharacterSummary(
 data class SendReplyOutcome(
     val leveledUpTo: Int? = null,
     val ticketsEarned: Int = 0
+)
+
+data class AccountSyncSummary(
+    val accountId: String,
+    val username: String?,
+    val displayName: String,
+    val email: String?,
+    val balance: Int
 )
 
 class PersonaRepository(
@@ -158,11 +168,14 @@ class PersonaRepository(
     }
 
     suspend fun toggleCharacterVisibility(characterId: String, isPublic: Boolean) {
+        val now = System.currentTimeMillis()
         characterDao.updateVisibility(
             id = characterId,
             isPublic = isPublic,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = now
         )
+        val updated = characterDao.getCharacterByIdOnce(characterId) ?: return
+        syncCharacterToSupabaseBestEffort(updated)
     }
 
     suspend fun generateCharacterPortrait(
@@ -197,9 +210,12 @@ class PersonaRepository(
         voiceSpeed: Float = VoicePreset.MANJA_LEMBUT.defaultSpeed,
         voiceStyleDescription: String = "",
         isPublic: Boolean? = null,
-        gachaPoolCards: List<GachaPoolCardEntity>? = null
+        gachaPoolCards: List<GachaPoolCardEntity>? = null,
+        creatorIdOverride: String? = null,
+        creatorNameOverride: String? = null
     ): String {
         val now = System.currentTimeMillis()
+        val settings = settingsDataStore.getSettingsOnce()
         val existing = existingId?.let { characterDao.getCharacterByIdOnce(it) }
         val characterId = existing?.id ?: UUID.randomUUID().toString()
 
@@ -211,7 +227,14 @@ class PersonaRepository(
 
         val resolvedWallpaper = wallpaperPath ?: existing?.wallpaperPath ?: avatarPath
         val cleanPrompt = systemPrompt.trim()
-        val promptUnchanged = existing != null && existing.systemPrompt.trim() == cleanPrompt
+        val resolvedCreatorId = creatorIdOverride?.trim()?.takeIf { it.isNotBlank() }
+            ?: existing?.creatorId?.takeIf { it.isNotBlank() }
+            ?: settings.userAccountId
+        val resolvedCreatorName = creatorNameOverride?.trim()?.removePrefix("@")?.takeIf { it.isNotBlank() }
+            ?: existing?.creatorName?.takeIf { it.isNotBlank() }
+            ?: settings.accountUsername?.takeIf { it.isNotBlank() }
+            ?: settings.userName.takeIf { it.isNotBlank() }
+            ?: resolvedCreatorId
 
         val entity = CharacterEntity(
             id = characterId,
@@ -231,6 +254,8 @@ class PersonaRepository(
             phoneStateJson = existing?.phoneStateJson,
             phoneSummary = existing?.phoneSummary,
             isPublic = isPublic ?: existing?.isPublic ?: false,
+            creatorId = resolvedCreatorId,
+            creatorName = resolvedCreatorName,
             createdAt = existing?.createdAt ?: now,
             updatedAt = now
         )
@@ -269,6 +294,10 @@ class PersonaRepository(
             } else {
                 chatMessageDao.deleteMessageById(firstMsg.id)
             }
+        }
+
+        if (creatorIdOverride.isNullOrBlank()) {
+            syncCharacterToSupabaseBestEffort(entity)
         }
 
         return characterId
@@ -1045,171 +1074,425 @@ class PersonaRepository(
 
     suspend fun syncOwnerByAccountIdIfMatched() = settingsDataStore.syncOwnerByAccountIdIfMatched()
 
-    suspend fun saveBackendBaseUrl(url: String) =
-        settingsDataStore.saveBackendBaseUrl(url)
-
-    suspend fun loginWithGoogleAndSync(profile: GoogleAccountProfile): Result<Boolean> {
+    private suspend fun <T> withFreshAccessToken(block: suspend (String) -> Result<T>): Result<T> {
         val settings = settingsDataStore.getSettingsOnce()
-        val isOwner = profile.email?.equals(AppSettings.OWNER_EMAIL, ignoreCase = true) == true
-        val remoteResult = velvetBackendApi.loginWithGoogleIdToken(
-            baseUrl = settings.backendBaseUrl,
-            idToken = profile.idToken
-        )
-        return if (remoteResult.isSuccess) {
-            val authResp = remoteResult.getOrThrow()
-            settingsDataStore.saveBackendAccountSession(authResp.token, authResp.account)
-            if (isOwner || authResp.account.vipOwner) {
-                settingsDataStore.activateOwnerVipPermanent()
-            }
-            Result.success(authResp.account.vipOwner)
-        } else {
-            if (isOwner) {
-                val ownerSnapshot = ServerAccountSnapshot(
-                    accountId = AppSettings.OWNER_ACCOUNT_ID,
-                    username = "rzl_owner",
-                    email = AppSettings.OWNER_EMAIL,
-                    displayName = profile.displayName?.ifBlank { "Developer / VIP Owner" } ?: "Developer / VIP Owner",
-                    photoUrl = profile.photoUrl,
-                    authProvider = "google_owner",
-                    balance = 999999,
-                    vipOwner = true,
-                    unlimitedDiamonds = true,
-                    featuresUnlocked = true,
-                    adultModePurchased = true,
-                    adultModeExpiresAtMillis = Long.MAX_VALUE,
-                    ownedItems = emptySet(),
-                    redeemedCodes = emptySet(),
-                    history = emptyList(),
-                    dailyMissions = ServerDailyMissions("", loginClaimed = true, chatClaimed = true, exportClaimed = true),
-                    rawHistoryJson = "[]"
+        val token = settings.authToken?.takeIf { it.isNotBlank() && !it.startsWith("owner_token_local") }
+            ?: return Result.failure(IllegalStateException("Masuk ke akun VelvetChat terlebih dahulu."))
+        val first = block(token)
+        val err = first.exceptionOrNull()
+        if (err is BackendApiException && (err.statusCode == 401 || err.statusCode == 403) &&
+            !settings.supabaseRefreshToken.isNullOrBlank()
+        ) {
+            val refreshed = velvetBackendApi.supabaseRefreshSession(settings.supabaseRefreshToken).getOrNull()
+            val newToken = refreshed?.accessToken
+            if (!newToken.isNullOrBlank()) {
+                settingsDataStore.saveSupabaseAuthSession(
+                    accessToken = newToken,
+                    refreshToken = refreshed.refreshToken ?: settings.supabaseRefreshToken,
+                    authUserId = refreshed.authUserId.ifBlank { settings.supabaseAuthUserId.orEmpty() },
+                    velvetUserId = settings.userAccountId,
+                    email = refreshed.email ?: settings.accountEmail,
+                    username = refreshed.username ?: settings.accountUsername,
+                    displayName = refreshed.displayName ?: settings.userName,
+                    authProvider = settings.authProvider,
+                    photoUrl = settings.googlePhotoUrl,
+                    remoteSaldo = null
                 )
-                settingsDataStore.saveBackendAccountSession("owner_token_local", ownerSnapshot)
-                settingsDataStore.activateOwnerVipPermanent()
-                Result.success(true)
-            } else {
-                remoteResult.mapCatching { it.account.vipOwner }
+                return block(newToken)
+            }
+        }
+        return first
+    }
+
+    private suspend fun syncBalanceToSupabaseBestEffort(newBalance: Int) {
+        val settings = settingsDataStore.getSettingsOnce()
+        if (settings.userAccountId.isBlank()) return
+        val token = settings.authToken?.takeIf { it.isNotBlank() && !it.startsWith("owner_token_local") }
+        velvetBackendApi.upsertSupabaseSaldo(
+            userId = settings.userAccountId,
+            diamonds = newBalance.coerceAtLeast(0),
+            accessToken = token
+        )
+    }
+
+    private suspend fun syncCharacterToSupabaseBestEffort(entity: CharacterEntity) {
+        val settings = settingsDataStore.getSettingsOnce()
+        val token = settings.authToken?.takeIf { it.isNotBlank() && !it.startsWith("owner_token_local") } ?: return
+        val creatorId = entity.creatorId.ifBlank { settings.userAccountId }
+        val creatorName = entity.creatorName.ifBlank {
+            settings.accountUsername ?: settings.userName
+        }.removePrefix("@")
+        withFreshAccessToken { activeToken ->
+            velvetBackendApi.upsertSupabaseCharacter(
+                accessToken = activeToken,
+                record = SupabaseCharacterRecord(
+                    id = entity.id,
+                    name = entity.name,
+                    greeting = entity.greeting,
+                    systemPrompt = entity.systemPrompt,
+                    isPublic = entity.isPublic,
+                    creatorId = creatorId,
+                    creatorName = creatorName,
+                    accentColorHex = entity.accentColorHex,
+                    voicePreset = entity.voicePreset
+                )
+            )
+        }
+    }
+
+    private suspend fun pushLocalOwnedCharactersToSupabaseBestEffort(
+        accessToken: String,
+        velvetUserId: String,
+        username: String
+    ) {
+        val allLocal = characterDao.getAllCharactersOnce()
+        val cleanUser = username.trim().removePrefix("@").ifBlank { velvetUserId }
+        allLocal.forEach { localChar ->
+            val owned = localChar.creatorId.isBlank() ||
+                localChar.creatorId.equals(velvetUserId, ignoreCase = true)
+            if (owned) {
+                val updated = if (localChar.creatorId.isBlank() || localChar.creatorName.isBlank()) {
+                    localChar.copy(
+                        creatorId = velvetUserId,
+                        creatorName = cleanUser
+                    ).also { characterDao.upsertCharacter(it) }
+                } else {
+                    localChar
+                }
+                velvetBackendApi.upsertSupabaseCharacter(
+                    accessToken = accessToken,
+                    record = SupabaseCharacterRecord(
+                        id = updated.id,
+                        name = updated.name,
+                        greeting = updated.greeting,
+                        systemPrompt = updated.systemPrompt,
+                        isPublic = updated.isPublic,
+                        creatorId = updated.creatorId,
+                        creatorName = updated.creatorName,
+                        accentColorHex = updated.accentColorHex,
+                        voicePreset = updated.voicePreset
+                    )
+                )
             }
         }
     }
 
-    suspend fun loginWithPasswordAndSync(
-        identifier: String,
-        password: String
-    ): Result<ServerAccountSnapshot> {
-        val cleanId = identifier.trim()
-        val isOwner = cleanId.equals(AppSettings.OWNER_EMAIL, ignoreCase = true) ||
-                cleanId.equals(AppSettings.OWNER_SECRET_PIN, ignoreCase = true) ||
-                cleanId.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
+    suspend fun loginWithGoogleAndSync(profile: GoogleAccountProfile): Result<Boolean> {
+        val isOwner = profile.email?.equals(AppSettings.OWNER_EMAIL, ignoreCase = true) == true
+        val remoteResult = velvetBackendApi.supabaseSignInWithGoogleIdToken(idToken = profile.idToken)
+        return remoteResult.fold(
+            onSuccess = { session ->
+                val accessToken = session.accessToken
+                    ?: return@fold Result.failure(IllegalStateException("Token sesi Supabase tidak diterima."))
+                val existingProfile = velvetBackendApi.fetchUserProfileById(
+                    userId = session.velvetUserId,
+                    accessToken = accessToken
+                ).getOrNull()
 
-        val settings = settingsDataStore.getSettingsOnce()
-        val remoteResult = velvetBackendApi.loginWithPassword(
-            baseUrl = settings.backendBaseUrl,
-            identifier = cleanId,
+                val baseUsername = (existingProfile?.username ?: session.username
+                    ?: profile.email?.substringBefore("@") ?: session.velvetUserId.lowercase(Locale.US))
+                    .replace(Regex("[^a-zA-Z0-9_.-]"), "_")
+                    .take(28)
+                    .ifBlank { "velvet_${session.velvetUserId.takeLast(4).lowercase(Locale.US)}" }
+                val baseDisplay = existingProfile?.namaTampilan
+                    ?: session.displayName
+                    ?: profile.displayName?.takeIf { it.isNotBlank() }
+                    ?: baseUsername
+
+                val upsertedProfile = velvetBackendApi.upsertUserProfile(
+                    accessToken = accessToken,
+                    userId = session.velvetUserId,
+                    username = baseUsername,
+                    namaTampilan = baseDisplay
+                ).getOrNull()
+
+                val finalUsername = upsertedProfile?.username ?: baseUsername
+                val finalDisplay = upsertedProfile?.namaTampilan ?: baseDisplay
+
+                val saldoRow = velvetBackendApi.fetchSupabaseSaldo(
+                    userId = session.velvetUserId,
+                    accessToken = accessToken
+                ).getOrNull()
+                val initialSaldo = if (isOwner) {
+                    maxOf(saldoRow?.diamonds ?: 0, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
+                } else {
+                    saldoRow?.diamonds ?: 0
+                }
+                if (saldoRow == null) {
+                    velvetBackendApi.upsertSupabaseSaldo(
+                        userId = session.velvetUserId,
+                        diamonds = initialSaldo,
+                        accessToken = accessToken
+                    )
+                }
+
+                settingsDataStore.saveSupabaseAuthSession(
+                    accessToken = accessToken,
+                    refreshToken = session.refreshToken,
+                    authUserId = session.authUserId,
+                    velvetUserId = session.velvetUserId,
+                    email = session.email ?: profile.email,
+                    username = finalUsername,
+                    displayName = finalDisplay,
+                    authProvider = "google",
+                    photoUrl = profile.photoUrl,
+                    remoteSaldo = initialSaldo
+                )
+                pushLocalOwnedCharactersToSupabaseBestEffort(accessToken, session.velvetUserId, finalUsername)
+                Result.success(isOwner)
+            },
+            onFailure = { err ->
+                Result.failure(err)
+            }
+        )
+    }
+
+    suspend fun loginWithPasswordAndSync(
+        email: String,
+        password: String
+    ): Result<AccountSyncSummary> {
+        val cleanEmail = email.trim()
+        if (!cleanEmail.contains("@")) {
+            return Result.failure(IllegalArgumentException("Masukkan alamat email yang valid untuk masuk ke akun Supabase."))
+        }
+        if (password.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Masukkan kata sandi."))
+        }
+
+        val currentSettings = settingsDataStore.getSettingsOnce()
+        val authRes = velvetBackendApi.supabaseSignInWithPassword(
+            email = cleanEmail,
             password = password
         )
+        return authRes.mapCatching { session ->
+            val token = session.accessToken
+                ?: throw IllegalStateException("Sesi Supabase tidak valid. Silakan coba lagi.")
+            val velvetId = session.velvetUserId
+            val isOwner = cleanEmail.equals(AppSettings.OWNER_EMAIL, ignoreCase = true)
 
-        return if (remoteResult.isSuccess) {
-            val authResp = remoteResult.getOrThrow()
-            settingsDataStore.saveBackendAccountSession(authResp.token, authResp.account)
-            if (isOwner || authResp.account.vipOwner) {
-                settingsDataStore.activateOwnerVipPermanent()
-            }
-            Result.success(authResp.account)
-        } else {
-            if (isOwner) {
-                val ownerSnapshot = ServerAccountSnapshot(
-                    accountId = AppSettings.OWNER_ACCOUNT_ID,
-                    username = "rzl_owner",
-                    email = AppSettings.OWNER_EMAIL,
-                    displayName = "Developer / VIP Owner",
-                    photoUrl = null,
-                    authProvider = "local_owner",
-                    balance = 999999,
-                    vipOwner = true,
-                    unlimitedDiamonds = true,
-                    featuresUnlocked = true,
-                    adultModePurchased = true,
-                    adultModeExpiresAtMillis = Long.MAX_VALUE,
-                    ownedItems = emptySet(),
-                    redeemedCodes = emptySet(),
-                    history = emptyList(),
-                    dailyMissions = ServerDailyMissions("", loginClaimed = true, chatClaimed = true, exportClaimed = true),
-                    rawHistoryJson = "[]"
+            val remoteProfile = velvetBackendApi.fetchUserProfileById(
+                userId = velvetId,
+                accessToken = token
+            ).getOrNull()
+
+            val fallbackUsername = (session.username ?: cleanEmail.substringBefore("@"))
+                .replace(Regex("[^a-zA-Z0-9_.-]"), "_")
+                .take(28)
+                .ifBlank { velvetId.lowercase(Locale.US) }
+            val resolvedUsername = remoteProfile?.username?.takeIf { it.isNotBlank() } ?: fallbackUsername
+            val resolvedDisplay = remoteProfile?.namaTampilan?.takeIf { it.isNotBlank() }
+                ?: session.displayName?.takeIf { it.isNotBlank() }
+                ?: currentSettings.userName.takeIf { it.isNotBlank() && it != "Pengguna Velvet" }
+                ?: resolvedUsername
+
+            // Ensure profil_pengguna row exists (strictly without email or password)
+            if (remoteProfile == null) {
+                velvetBackendApi.upsertUserProfile(
+                    accessToken = token,
+                    userId = velvetId,
+                    username = resolvedUsername,
+                    namaTampilan = resolvedDisplay
                 )
-                settingsDataStore.saveBackendAccountSession("owner_token_local", ownerSnapshot)
-                settingsDataStore.activateOwnerVipPermanent()
-                Result.success(ownerSnapshot)
-            } else {
-                remoteResult.mapCatching { it.account }
             }
+
+            val saldoRow = velvetBackendApi.fetchSupabaseSaldo(
+                userId = velvetId,
+                accessToken = token
+            ).getOrNull()
+            val resolvedSaldo = if (isOwner) {
+                maxOf(saldoRow?.diamonds ?: 0, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
+            } else {
+                saldoRow?.diamonds ?: 0
+            }
+            if (saldoRow == null) {
+                velvetBackendApi.upsertSupabaseSaldo(
+                    userId = velvetId,
+                    diamonds = resolvedSaldo,
+                    accessToken = token
+                )
+            }
+
+            settingsDataStore.saveSupabaseAuthSession(
+                accessToken = token,
+                refreshToken = session.refreshToken,
+                authUserId = session.authUserId,
+                velvetUserId = velvetId,
+                email = session.email ?: cleanEmail,
+                username = resolvedUsername,
+                displayName = resolvedDisplay,
+                authProvider = "supabase",
+                photoUrl = null,
+                remoteSaldo = resolvedSaldo
+            )
+
+            pushLocalOwnedCharactersToSupabaseBestEffort(token, velvetId, resolvedUsername)
+
+            AccountSyncSummary(
+                accountId = velvetId,
+                username = resolvedUsername,
+                displayName = resolvedDisplay,
+                email = session.email ?: cleanEmail,
+                balance = resolvedSaldo
+            )
         }
     }
 
     suspend fun registerWithPasswordAndSync(
-        email: String?,
-        username: String?,
+        email: String,
+        username: String,
         password: String,
-        displayName: String?
-    ): Result<ServerAccountSnapshot> {
-        val cleanEmail = email?.trim().orEmpty()
+        displayName: String
+    ): Result<SupabaseAuthSession> {
+        val cleanEmail = email.trim()
+        val rawUsername = username.trim().removePrefix("@")
+        val cleanDisplay = displayName.trim().ifBlank { rawUsername }
+
+        if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+            return Result.failure(IllegalArgumentException("Masukkan alamat email yang valid."))
+        }
+        if (rawUsername.isBlank() || rawUsername.contains(" ")) {
+            return Result.failure(IllegalArgumentException("Username wajib diisi tanpa spasi."))
+        }
+        if (!rawUsername.matches(Regex("^[a-zA-Z0-9_.-]{3,30}$"))) {
+            return Result.failure(IllegalArgumentException("Username harus 3-30 karakter (huruf, angka, _, ., - tanpa spasi)."))
+        }
+        if (password.length < 6) {
+            return Result.failure(IllegalArgumentException("Kata sandi minimal 6 karakter."))
+        }
+
+        val currentSettings = settingsDataStore.getSettingsOnce()
         val isOwner = cleanEmail.equals(AppSettings.OWNER_EMAIL, ignoreCase = true)
 
-        val settings = settingsDataStore.getSettingsOnce()
-        val remoteResult = velvetBackendApi.registerAccount(
-            baseUrl = settings.backendBaseUrl,
-            email = email,
-            username = username,
+        val usernameTaken = velvetBackendApi.isUsernameTaken(rawUsername).getOrDefault(false)
+        if (usernameTaken) {
+            return Result.failure(IllegalStateException("Username @$rawUsername sudah dipakai pengguna lain. Pilih username unik."))
+        }
+
+        val preferredId = if (isOwner) {
+            AppSettings.OWNER_ACCOUNT_ID
+        } else {
+            currentSettings.userAccountId.takeIf {
+                it.isNotBlank() && !it.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
+            } ?: "VC-${Random.nextInt(100000, 999999)}"
+        }
+
+        val signUpRes = velvetBackendApi.supabaseSignUp(
+            email = cleanEmail,
             password = password,
-            displayName = displayName
+            username = rawUsername,
+            displayName = cleanDisplay,
+            preferredUserId = preferredId
         )
 
-        return if (remoteResult.isSuccess) {
-            val authResp = remoteResult.getOrThrow()
-            settingsDataStore.saveBackendAccountSession(authResp.token, authResp.account)
-            if (isOwner || authResp.account.vipOwner) {
-                settingsDataStore.activateOwnerVipPermanent()
-            }
-            Result.success(authResp.account)
-        } else {
-            if (isOwner) {
-                val ownerSnapshot = ServerAccountSnapshot(
-                    accountId = AppSettings.OWNER_ACCOUNT_ID,
-                    username = "rzl_owner",
-                    email = AppSettings.OWNER_EMAIL,
-                    displayName = displayName ?: "Developer / VIP Owner",
-                    photoUrl = null,
-                    authProvider = "local_owner",
-                    balance = 999999,
-                    vipOwner = true,
-                    unlimitedDiamonds = true,
-                    featuresUnlocked = true,
-                    adultModePurchased = true,
-                    adultModeExpiresAtMillis = Long.MAX_VALUE,
-                    ownedItems = emptySet(),
-                    redeemedCodes = emptySet(),
-                    history = emptyList(),
-                    dailyMissions = ServerDailyMissions("", loginClaimed = true, chatClaimed = true, exportClaimed = true),
-                    rawHistoryJson = "[]"
+        return signUpRes.mapCatching { session ->
+            val token = session.accessToken
+            if (token != null) {
+                val velvetId = session.velvetUserId
+                val profileRes = velvetBackendApi.upsertUserProfile(
+                    accessToken = token,
+                    userId = velvetId,
+                    username = rawUsername,
+                    namaTampilan = cleanDisplay
                 )
-                settingsDataStore.saveBackendAccountSession("owner_token_local", ownerSnapshot)
-                settingsDataStore.activateOwnerVipPermanent()
-                Result.success(ownerSnapshot)
-            } else {
-                remoteResult.mapCatching { it.account }
+                if (profileRes.isFailure) {
+                    throw (profileRes.exceptionOrNull()
+                        ?: IllegalStateException("Gagal menyimpan profil pengguna ke Supabase."))
+                }
+
+                val existingSaldo = velvetBackendApi.fetchSupabaseSaldo(
+                    userId = velvetId,
+                    accessToken = token
+                ).getOrNull()
+                val initialSaldo = if (isOwner) {
+                    maxOf(existingSaldo?.diamonds ?: 0, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
+                } else {
+                    existingSaldo?.diamonds ?: currentSettings.diamondBalance.coerceAtLeast(0)
+                }
+                velvetBackendApi.upsertSupabaseSaldo(
+                    userId = velvetId,
+                    diamonds = initialSaldo,
+                    accessToken = token
+                )
+
+                settingsDataStore.saveSupabaseAuthSession(
+                    accessToken = token,
+                    refreshToken = session.refreshToken,
+                    authUserId = session.authUserId,
+                    velvetUserId = velvetId,
+                    email = session.email ?: cleanEmail,
+                    username = rawUsername,
+                    displayName = cleanDisplay,
+                    authProvider = "supabase",
+                    photoUrl = null,
+                    remoteSaldo = initialSaldo
+                )
+
+                pushLocalOwnedCharactersToSupabaseBestEffort(token, velvetId, rawUsername)
             }
+            session
         }
     }
 
-    suspend fun refreshAccountStateFromServer(): Result<ServerAccountSnapshot> {
+    suspend fun refreshAccountStateFromServer(): Result<AccountSyncSummary> {
         val settings = settingsDataStore.getSettingsOnce()
-        val token = settings.authToken
-            ?: return Result.failure(IllegalStateException("Masuk ke akun VelvetChat terlebih dahulu untuk sinkronisasi server."))
-        return velvetBackendApi.fetchAccountState(
-            baseUrl = settings.backendBaseUrl,
-            token = token
-        ).mapCatching { snapshot ->
-            settingsDataStore.applyServerAccountSnapshot(snapshot)
-            snapshot
+        if (settings.authToken.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("Masuk ke akun VelvetChat terlebih dahulu untuk sinkronisasi Supabase."))
+        }
+        return withFreshAccessToken { token ->
+            runCatching {
+                val remoteProfile = velvetBackendApi.fetchUserProfileById(
+                    userId = settings.userAccountId,
+                    accessToken = token
+                ).getOrNull()
+
+                val finalUsername = remoteProfile?.username?.takeIf { it.isNotBlank() }
+                    ?: settings.accountUsername
+                val finalDisplay = remoteProfile?.namaTampilan?.takeIf { it.isNotBlank() }
+                    ?: settings.userName
+
+                if (remoteProfile != null) {
+                    settingsDataStore.updateSupabaseProfileFields(
+                        username = finalUsername,
+                        displayName = finalDisplay,
+                        velvetUserId = remoteProfile.userId
+                    )
+                } else if (!finalUsername.isNullOrBlank()) {
+                    velvetBackendApi.upsertUserProfile(
+                        accessToken = token,
+                        userId = settings.userAccountId,
+                        username = finalUsername,
+                        namaTampilan = finalDisplay
+                    )
+                }
+
+                val saldoRow = velvetBackendApi.fetchSupabaseSaldo(
+                    userId = settings.userAccountId,
+                    accessToken = token
+                ).getOrThrow()
+
+                val finalSaldo = if (saldoRow != null) {
+                    settingsDataStore.setDiamondsFromCloud(saldoRow.diamonds)
+                } else {
+                    velvetBackendApi.upsertSupabaseSaldo(
+                        userId = settings.userAccountId,
+                        diamonds = settings.diamondBalance,
+                        accessToken = token
+                    )
+                    settings.diamondBalance
+                }
+
+                if (!finalUsername.isNullOrBlank()) {
+                    pushLocalOwnedCharactersToSupabaseBestEffort(token, settings.userAccountId, finalUsername)
+                }
+
+                AccountSyncSummary(
+                    accountId = settings.userAccountId,
+                    username = finalUsername,
+                    displayName = finalDisplay,
+                    email = settings.accountEmail,
+                    balance = finalSaldo
+                )
+            }
         }
     }
 
@@ -1218,31 +1501,15 @@ class PersonaRepository(
         itemKey: String?,
         actionLabel: String
     ): Result<Int> {
-        val settings = settingsDataStore.getSettingsOnce()
         if (!itemKey.isNullOrBlank()) {
             settingsDataStore.recordOwnedItem(itemKey)
         }
-        val token = settings.authToken
-        return if (!token.isNullOrBlank() && !token.startsWith("owner_token_local")) {
-            val remoteRes = velvetBackendApi.spendOrUnlockItem(
-                baseUrl = settings.backendBaseUrl,
-                token = token,
-                amount = amount,
-                itemKey = itemKey,
-                actionLabel = actionLabel
-            )
-            if (remoteRes.isSuccess) {
-                val resp = remoteRes.getOrThrow()
-                settingsDataStore.applyServerAccountSnapshot(resp.account)
-                if (!itemKey.isNullOrBlank()) {
-                    settingsDataStore.recordOwnedItem(itemKey)
-                }
-                Result.success(resp.balance)
-            } else {
-                settingsDataStore.spendDiamonds(amount = amount, actionLabel = actionLabel, itemKey = itemKey)
-            }
-        } else {
-            settingsDataStore.spendDiamonds(amount = amount, actionLabel = actionLabel, itemKey = itemKey)
+        return settingsDataStore.spendDiamonds(
+            amount = amount,
+            actionLabel = actionLabel,
+            itemKey = itemKey
+        ).onSuccess { newBal ->
+            syncBalanceToSupabaseBestEffort(newBal)
         }
     }
 
@@ -1258,27 +1525,20 @@ class PersonaRepository(
         photoUrl = photoUrl
     )
 
-    suspend fun clearGoogleSignInSession() = settingsDataStore.clearAccountSession()
+    suspend fun clearGoogleSignInSession() = logoutAccountSession()
 
-    suspend fun logoutAccountSession() = settingsDataStore.clearAccountSession()
+    suspend fun logoutAccountSession() {
+        val currentToken = settingsDataStore.getSettingsOnce().authToken
+        if (!currentToken.isNullOrBlank() && !currentToken.startsWith("owner_token_local")) {
+            velvetBackendApi.supabaseSignOut(currentToken)
+        }
+        settingsDataStore.clearAccountSession()
+    }
 
     suspend fun skipEnergyCooldownWithDiamonds(): Result<Int> {
-        val settings = settingsDataStore.getSettingsOnce()
-        val token = settings.authToken
-        if (!token.isNullOrBlank()) {
-            return velvetBackendApi.spendOrUnlockItem(
-                baseUrl = settings.backendBaseUrl,
-                token = token,
-                amount = DiamondEconomy.COST_SKIP_COOLDOWN,
-                itemKey = "skip_cooldown",
-                actionLabel = "Lewati Jeda Energi"
-            ).mapCatching { resp ->
-                settingsDataStore.applyServerAccountSnapshot(resp.account)
-                settingsDataStore.resetSessionEnergyAfterPaidSkip()
-                resp.balance
-            }
+        return settingsDataStore.skipEnergyCooldownWithDiamonds().onSuccess { newBal ->
+            syncBalanceToSupabaseBestEffort(newBal)
         }
-        return settingsDataStore.skipEnergyCooldownWithDiamonds()
     }
 
     suspend fun refillEnergyWithRewardedAd(amount: Int = 15): Int {
@@ -1286,11 +1546,24 @@ class PersonaRepository(
     }
 
     suspend fun saveUserProfile(name: String, bio: String, avatarPath: String?) {
-        val oldPath = settingsDataStore.getSettingsOnce().userAvatarPath
+        val settings = settingsDataStore.getSettingsOnce()
+        val oldPath = settings.userAvatarPath
         if (!oldPath.isNullOrBlank() && oldPath != avatarPath) {
             avatarStorageHelper.deleteManagedFile(oldPath)
         }
         settingsDataStore.saveUserProfile(name, bio, avatarPath)
+        val cleanName = name.trim().ifBlank { "Pengguna Velvet" }
+        val existingUsername = settings.accountUsername?.takeIf { it.isNotBlank() }
+        if (settings.isBackendSynced && existingUsername != null) {
+            withFreshAccessToken { token ->
+                velvetBackendApi.upsertUserProfile(
+                    accessToken = token,
+                    userId = settings.userAccountId,
+                    username = existingUsername,
+                    namaTampilan = cleanName
+                )
+            }
+        }
     }
 
     suspend fun setAgeVerified18Plus(verified: Boolean) =
@@ -1303,87 +1576,34 @@ class PersonaRepository(
         settingsDataStore.setAdultModeEnabled(enabled)
 
     suspend fun unlockAdultMode30DaysWithDiamonds(): Result<Long> {
-        val settings = settingsDataStore.getSettingsOnce()
-        val token = settings.authToken
-        if (!token.isNullOrBlank()) {
-            return velvetBackendApi.spendOrUnlockItem(
-                baseUrl = settings.backendBaseUrl,
-                token = token,
-                amount = DiamondEconomy.COST_ADULT_MODE_30_DAYS,
-                itemKey = "adult_mode_30d",
-                actionLabel = "Mode Dewasa 18+ (30 Hari)"
-            ).mapCatching { resp ->
-                settingsDataStore.applyServerAccountSnapshot(resp.account)
-                settingsDataStore.setAdultModeEnabled(true)
-                resp.account.adultModeExpiresAtMillis
-            }
+        return settingsDataStore.unlockAdultMode30DaysWithDiamonds().onSuccess {
+            val bal = settingsDataStore.getSettingsOnce().diamondBalance
+            syncBalanceToSupabaseBestEffort(bal)
         }
-        return settingsDataStore.unlockAdultMode30DaysWithDiamonds()
     }
 
     suspend fun activateOwnerVipPermanent() =
         settingsDataStore.activateOwnerVipPermanent()
 
     suspend fun claimDailyLoginMission(): Result<Int> {
-        val settings = settingsDataStore.getSettingsOnce()
-        val token = settings.authToken
-        if (!token.isNullOrBlank()) {
-            return velvetBackendApi.claimMission(
-                baseUrl = settings.backendBaseUrl,
-                token = token,
-                missionType = "login"
-            ).mapCatching { resp ->
-                settingsDataStore.applyServerAccountSnapshot(resp.account)
-                resp.reward
-            }
+        return settingsDataStore.claimDailyLoginMission().onSuccess {
+            val bal = settingsDataStore.getSettingsOnce().diamondBalance
+            syncBalanceToSupabaseBestEffort(bal)
         }
-        return settingsDataStore.claimDailyLoginMission()
     }
 
     suspend fun claimDailyChatMission(): Result<Int> {
-        val settings = settingsDataStore.getSettingsOnce()
-        val token = settings.authToken
-        if (!token.isNullOrBlank()) {
-            if (settings.dailyChatClaimedToday) {
-                return Result.failure(IllegalStateException("Hadiah Misi 15 Pesan Chat sudah diklaim hari ini."))
-            }
-            if (settings.dailyChatCountToday < DiamondEconomy.DAILY_CHAT_TARGET) {
-                return Result.failure(
-                    IllegalStateException("Kirim ${DiamondEconomy.DAILY_CHAT_TARGET - settings.dailyChatCountToday} pesan lagi untuk mengklaim hadiah ini.")
-                )
-            }
-            return velvetBackendApi.claimMission(
-                baseUrl = settings.backendBaseUrl,
-                token = token,
-                missionType = "chat15"
-            ).mapCatching { resp ->
-                settingsDataStore.applyServerAccountSnapshot(resp.account)
-                resp.reward
-            }
+        return settingsDataStore.claimDailyChatMission().onSuccess {
+            val bal = settingsDataStore.getSettingsOnce().diamondBalance
+            syncBalanceToSupabaseBestEffort(bal)
         }
-        return settingsDataStore.claimDailyChatMission()
     }
 
     suspend fun claimDailyExportMission(): Result<Int> {
-        val settings = settingsDataStore.getSettingsOnce()
-        val token = settings.authToken
-        if (!token.isNullOrBlank()) {
-            if (settings.dailyExportClaimedToday) {
-                return Result.failure(IllegalStateException("Hadiah Misi Export/Bagikan Karakter sudah diklaim hari ini."))
-            }
-            if (!settings.dailyExportDoneToday) {
-                return Result.failure(IllegalStateException("Ekspor atau bagikan 1 file karakter (.velvet) terlebih dahulu."))
-            }
-            return velvetBackendApi.claimMission(
-                baseUrl = settings.backendBaseUrl,
-                token = token,
-                missionType = "export"
-            ).mapCatching { resp ->
-                settingsDataStore.applyServerAccountSnapshot(resp.account)
-                resp.reward
-            }
+        return settingsDataStore.claimDailyExportMission().onSuccess {
+            val bal = settingsDataStore.getSettingsOnce().diamondBalance
+            syncBalanceToSupabaseBestEffort(bal)
         }
-        return settingsDataStore.claimDailyExportMission()
     }
 
     suspend fun createGiftCode(
@@ -1407,41 +1627,6 @@ class PersonaRepository(
         }
 
         val settings = settingsDataStore.getSettingsOnce()
-        val token = settings.authToken
-        if (!token.isNullOrBlank() && !token.startsWith("owner_token_local")) {
-            val remoteRes = velvetBackendApi.createGiftCode(
-                baseUrl = settings.backendBaseUrl,
-                token = token,
-                amount = amount,
-                customCode = cleanCustom,
-                quota = targetQuota
-            )
-            if (remoteRes.isSuccess) {
-                val resp = remoteRes.getOrThrow()
-                settingsDataStore.applyServerAccountSnapshot(resp.account)
-                val entity = GiftCodeEntity(
-                    code = resp.code,
-                    amount = resp.amount,
-                    createdByAccountId = resp.account.accountId,
-                    createdAt = System.currentTimeMillis(),
-                    expiresAt = resp.expiresAt,
-                    isRedeemed = false,
-                    redeemedAt = null,
-                    quota = resp.quota,
-                    claimedCount = 0
-                )
-                giftCodeDao.insertGiftCode(entity)
-                return Result.success(entity)
-            } else {
-                val err = remoteRes.exceptionOrNull()
-                if (err != null && err !is com.example.data.remote.BackendApiException) {
-                    // Jika bukan kesalahan format/duplikat dari backend, fallback ke lokal
-                } else if (err != null) {
-                    return Result.failure(err)
-                }
-            }
-        }
-
         val spendRes = settingsDataStore.spendDiamonds(
             amount = if (settings.isOwnerAccount || settings.isVipUnlocked) 0 else totalCost,
             actionLabel = "Buat Kode Gift ${cleanCustom ?: "$amount Diamond"} ($targetQuota orang = $totalCost 💎)"
@@ -1449,6 +1634,7 @@ class PersonaRepository(
         if (spendRes.isFailure) {
             return Result.failure(spendRes.exceptionOrNull()!!)
         }
+        syncBalanceToSupabaseBestEffort(spendRes.getOrThrow())
 
         val finalCode = if (cleanCustom != null) {
             cleanCustom
@@ -1485,23 +1671,6 @@ class PersonaRepository(
             return Result.failure(IllegalArgumentException("Masukkan kode redeem terlebih dahulu."))
         }
 
-        val settings = settingsDataStore.getSettingsOnce()
-        val token = settings.authToken
-        if (!token.isNullOrBlank()) {
-            return velvetBackendApi.redeemCode(
-                baseUrl = settings.backendBaseUrl,
-                token = token,
-                code = normalized
-            ).mapCatching { resp ->
-                settingsDataStore.applyServerAccountSnapshot(resp.account)
-                DiamondEconomy.RedeemOutcome.DiamondsAdded(
-                    code = resp.code,
-                    reward = resp.reward,
-                    newBalance = resp.account.balance
-                )
-            }
-        }
-
         val localGift = giftCodeDao.getGiftCodeByCode(normalized)
         if (localGift != null) {
             if (localGift.claimedCount >= localGift.quota || localGift.isRedeemed) {
@@ -1517,6 +1686,7 @@ class PersonaRepository(
             }
             giftCodeDao.recordClaim(localGift.code, now)
             val newBalance = settingsDataStore.addDiamonds(localGift.amount)
+            syncBalanceToSupabaseBestEffort(newBalance)
             return Result.success(
                 DiamondEconomy.RedeemOutcome.DiamondsAdded(
                     code = localGift.code,
@@ -1530,7 +1700,11 @@ class PersonaRepository(
             )
         }
 
-        return settingsDataStore.redeemDiamondCode(normalized)
+        return settingsDataStore.redeemDiamondCode(normalized).onSuccess { outcome ->
+            if (outcome is DiamondEconomy.RedeemOutcome.DiamondsAdded) {
+                syncBalanceToSupabaseBestEffort(outcome.newBalance)
+            }
+        }
     }
 
     suspend fun syncSupabaseBalance(): Result<Int> {
@@ -1539,13 +1713,123 @@ class PersonaRepository(
         if (accountId.isBlank()) {
             return Result.failure(IllegalStateException("ID akun VelvetChat belum tersedia."))
         }
-        val result = velvetBackendApi.fetchSupabaseSaldo(userId = accountId)
+        val token = settings.authToken?.takeIf { it.isNotBlank() && !it.startsWith("owner_token_local") }
+        val result = velvetBackendApi.fetchSupabaseSaldo(
+            userId = accountId,
+            accessToken = token
+        )
         return result.mapCatching { record ->
             if (record != null) {
                 settingsDataStore.syncDiamondsFromSupabase(record.diamonds.coerceAtLeast(0))
             } else {
                 settings.diamondBalance
             }
+        }
+    }
+
+    suspend fun searchPlayers(query: String): Result<List<SupabasePlayerProfile>> {
+        val settings = settingsDataStore.getSettingsOnce()
+        return if (!settings.authToken.isNullOrBlank() && !settings.authToken.startsWith("owner_token_local")) {
+            withFreshAccessToken { token ->
+                velvetBackendApi.searchPlayers(query = query, accessToken = token)
+            }
+        } else {
+            velvetBackendApi.searchPlayers(query = query, accessToken = null)
+        }
+    }
+
+    suspend fun fetchPlayerPublicProfile(
+        userId: String,
+        usernameHint: String?
+    ): Result<SupabasePlayerProfile?> {
+        val settings = settingsDataStore.getSettingsOnce()
+        val hasToken = !settings.authToken.isNullOrBlank() && !settings.authToken.startsWith("owner_token_local")
+        val block: suspend (String?) -> Result<SupabasePlayerProfile?> = { token ->
+            runCatching {
+                val byId = if (userId.isNotBlank()) {
+                    velvetBackendApi.fetchUserProfileById(userId = userId, accessToken = token).getOrThrow()
+                } else {
+                    null
+                }
+                byId ?: usernameHint?.trim()?.removePrefix("@")?.takeIf { it.isNotBlank() }?.let { uname ->
+                    velvetBackendApi.fetchUserProfileByUsername(username = uname, accessToken = token).getOrNull()
+                }
+            }
+        }
+        return if (hasToken) {
+            withFreshAccessToken { token -> block(token) }
+        } else {
+            block(null)
+        }
+    }
+
+    suspend fun fetchPlayerPublicCharacters(
+        creatorId: String,
+        creatorUsername: String?
+    ): Result<List<SupabaseCharacterRecord>> {
+        val settings = settingsDataStore.getSettingsOnce()
+        val isSelf = creatorId.isNotBlank() && creatorId.equals(settings.userAccountId, ignoreCase = true)
+        val hasToken = !settings.authToken.isNullOrBlank() && !settings.authToken.startsWith("owner_token_local")
+        return if (hasToken) {
+            withFreshAccessToken { token ->
+                velvetBackendApi.fetchCharactersByCreator(
+                    creatorId = creatorId,
+                    creatorUsername = creatorUsername,
+                    onlyPublic = !isSelf,
+                    accessToken = token
+                )
+            }
+        } else {
+            velvetBackendApi.fetchCharactersByCreator(
+                creatorId = creatorId,
+                creatorUsername = creatorUsername,
+                onlyPublic = true,
+                accessToken = null
+            )
+        }
+    }
+
+    suspend fun importCommunityCharacterAndChat(
+        remote: SupabaseCharacterRecord,
+        fallbackCreatorName: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val existing = characterDao.getCharacterByIdOnce(remote.id)
+            if (existing != null) {
+                return@runCatching existing.id
+            }
+            val now = System.currentTimeMillis()
+            val resolvedCreatorName = remote.creatorName.ifBlank {
+                fallbackCreatorName?.trim()?.removePrefix("@").orEmpty()
+            }.ifBlank { remote.creatorId }
+            val entity = CharacterEntity(
+                id = remote.id,
+                name = remote.name,
+                avatarPath = null,
+                wallpaperPath = null,
+                accentColorHex = remote.accentColorHex,
+                greeting = remote.greeting,
+                systemPrompt = remote.systemPrompt,
+                voicePreset = VoicePreset.fromStored(remote.voicePreset).name,
+                isPublic = remote.isPublic,
+                creatorId = remote.creatorId,
+                creatorName = resolvedCreatorName,
+                createdAt = now,
+                updatedAt = now
+            )
+            characterDao.upsertCharacter(entity)
+            if (entity.greeting.isNotBlank()) {
+                chatMessageDao.insertMessage(
+                    ChatMessageEntity(
+                        characterId = entity.id,
+                        role = "model",
+                        content = entity.greeting,
+                        timestamp = now,
+                        isGreeting = true
+                    )
+                )
+            }
+            entity.id
         }
     }
 
@@ -1872,7 +2156,9 @@ class PersonaRepository(
                 voicePreset = payload.voicePreset,
                 voicePitch = payload.voicePitch,
                 voiceSpeed = payload.voiceSpeed,
-                voiceStyleDescription = payload.voiceStyleDescription
+                voiceStyleDescription = payload.voiceStyleDescription,
+                creatorIdOverride = payload.creatorId.takeIf { it.isNotBlank() },
+                creatorNameOverride = payload.creatorName.takeIf { it.isNotBlank() }
             )
 
             // Restore exported chat history if present

@@ -84,6 +84,7 @@ fun CharacterProfileScreen(
     onOpenGacha: (String) -> Unit,
     onOpenMemory: (String) -> Unit,
     onOpenDiamondShop: () -> Unit,
+    onOpenCreator: (creatorId: String, creatorName: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -273,6 +274,45 @@ fun CharacterProfileScreen(
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    val resolvedCreatorId = character.creatorId.ifBlank { uiState.currentUserAccountId }
+                    val resolvedCreatorName = character.creatorName
+                        .ifBlank { uiState.currentUserCreatorLabel }
+                        .ifBlank { resolvedCreatorId }
+                        .removePrefix("@")
+                        .ifBlank { "kreator" }
+
+                    Surface(
+                        onClick = { onOpenCreator(resolvedCreatorId, resolvedCreatorName) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("character_profile_creator_button")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Dibuat oleh: @$resolvedCreatorName",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "Lihat Kreator",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
                     // Stats Row: Dialog Count & Affinity EXP
                     Row(
                         modifier = Modifier.fillMaxWidth(),
