@@ -42,12 +42,15 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 import kotlin.random.Random
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+
 
 class MissingAiAccessKeyException :
     IllegalStateException("Kode Akses AI Pribadi belum diatur. Ambil kode gratis di Google AI Studio lalu tempel di Pengaturan.")
@@ -88,6 +91,12 @@ class PersonaRepository(
 ) {
     private val saldoSyncMutex = Mutex()
     val settingsFlow: Flow<AppSettings> = settingsDataStore.settingsFlow
+
+    init {
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            com.example.data.local.DefaultCharactersInitializer.seedDefaultCharactersIfNeeded(context)
+        }
+    }
 
     val characterSummariesFlow: Flow<List<CharacterSummary>> = combine(
         characterDao.getAllCharacters(),

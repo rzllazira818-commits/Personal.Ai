@@ -143,6 +143,41 @@ fun PhoneAppDetailContent(
                     loyaltyStatus = phoneData.loyaltyStatus
                 )
                 PhoneAppId.CONTACTS -> ContactsAppView(phoneData.contacts)
+                else -> GenericPlaceholderAppView(appId.title, phoneData)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GenericPlaceholderAppView(title: String, phoneData: CharacterPhoneData) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            color = Color(0xCC161F33),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White
+                )
+                Text(
+                    text = "Aplikasi ${phoneData.characterName} terintegrasi secara aktif. Riwayat, aktivitas, dan data terkait tersimpan di HP pribadi.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFCBD5E1)
+                )
             }
         }
     }
