@@ -594,17 +594,7 @@ class VelvetBackendApi(
             if (arr.length() == 0) {
                 null
             } else {
-                val obj = arr.getJSONObject(0)
-                val rawDiamonds = when {
-                    obj.has("diamonds") && !obj.isNull("diamonds") -> obj.optInt("diamonds", 0)
-                    obj.has("berlian") && !obj.isNull("berlian") -> obj.optInt("berlian", 0)
-                    else -> 0
-                }
-                SupabaseSaldoResult(
-                    userId = obj.optString("user_id", userId),
-                    diamonds = rawDiamonds.coerceAtLeast(0),
-                    updatedAt = obj.optString("updated_at").takeIf { it.isNotBlank() }
-                )
+                parseSupabaseSaldoObject(arr.getJSONObject(0), fallbackUserId = userId.trim(), fallbackDiamonds = 0)
             }
         }
     }
@@ -621,13 +611,15 @@ class VelvetBackendApi(
             val cleanUserId = userId.trim()
             val bounded = diamonds.coerceAtLeast(0)
             val bearer = accessToken?.takeIf { it.isNotBlank() } ?: anonKey
-            val payload = JSONObject().apply {
+
+            val upsertPayload = JSONObject().apply {
                 put("user_id", cleanUserId)
                 put("diamonds", bounded)
                 put("berlian", bounded)
             }
 
-            var lastErr: Throwable? = null
+            // 1. Primary path: PostgREST merge-duplicates upsert on user_id
+            var upsertFailure: BackendApiException? = null
             for (attempt in 0 until 3) {
                 val request = Request.Builder()
                     .url("$cleanUrl/rest/v1/saldo_pengguna?on_conflict=user_id")
@@ -636,33 +628,167 @@ class VelvetBackendApi(
                     .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
                     .header("Prefer", "resolution=merge-duplicates,return=representation")
-                    .post(payload.toString().toRequestBody(jsonMediaType))
+                    .post(upsertPayload.toString().toRequestBody(jsonMediaType))
                     .build()
 
                 try {
                     val arr = executeSupabaseArray(request)
                     if (arr.length() > 0) {
-                        val obj = arr.getJSONObject(0)
-                        val bal = if (obj.has("diamonds")) obj.optInt("diamonds", bounded) else obj.optInt("berlian", bounded)
-                        return@runCatching SupabaseSaldoResult(
-                            userId = obj.optString("user_id", cleanUserId),
-                            diamonds = bal.coerceAtLeast(0),
-                            updatedAt = obj.optString("updated_at").takeIf { it.isNotBlank() }
+                        return@runCatching parseSupabaseSaldoObject(
+                            arr.getJSONObject(0),
+                            fallbackUserId = cleanUserId,
+                            fallbackDiamonds = bounded
                         )
                     }
                     return@runCatching SupabaseSaldoResult(cleanUserId, bounded, null)
                 } catch (e: BackendApiException) {
-                    lastErr = e
                     val missingCol = extractMissingColumnName(e.message)
-                    if (missingCol != null && payload.has(missingCol)) {
-                        payload.remove(missingCol)
+                    if (missingCol != null && upsertPayload.has(missingCol) && missingCol != "user_id") {
+                        upsertPayload.remove(missingCol)
                         continue
                     }
-                    throw e
+                    if (e.code == "NETWORK_ERROR" || e.statusCode == 0 || e.statusCode == 401) {
+                        throw e
+                    }
+                    upsertFailure = e
+                    break
                 }
             }
-            throw (lastErr ?: IllegalStateException("Gagal menyinkronkan saldo ke Supabase."))
+
+            // 2. Fallback when on_conflict constraint is missing (42P10) or RLS separates INSERT/UPDATE:
+            // check existing row first, then PATCH if present or plain POST if absent.
+            val existingRow = fetchSupabaseSaldo(
+                userId = cleanUserId,
+                accessToken = accessToken,
+                supabaseUrl = supabaseUrl,
+                anonKey = anonKey
+            ).getOrElse { throw (upsertFailure ?: it) }
+
+            if (existingRow != null) {
+                return@runCatching patchSupabaseSaldoRow(
+                    cleanUrl = cleanUrl,
+                    cleanUserId = cleanUserId,
+                    bounded = bounded,
+                    bearer = bearer,
+                    anonKey = anonKey
+                )
+            } else {
+                val insertPayload = JSONObject().apply {
+                    put("user_id", cleanUserId)
+                    put("diamonds", bounded)
+                    put("berlian", bounded)
+                }
+                for (attempt in 0 until 3) {
+                    val insertReq = Request.Builder()
+                        .url("$cleanUrl/rest/v1/saldo_pengguna")
+                        .header("apikey", anonKey)
+                        .header("Authorization", "Bearer $bearer")
+                        .header("Content-Type", "application/json")
+                        .header("Accept", "application/json")
+                        .header("Prefer", "return=representation")
+                        .post(insertPayload.toString().toRequestBody(jsonMediaType))
+                        .build()
+                    try {
+                        val arr = executeSupabaseArray(insertReq)
+                        if (arr.length() > 0) {
+                            return@runCatching parseSupabaseSaldoObject(
+                                arr.getJSONObject(0),
+                                fallbackUserId = cleanUserId,
+                                fallbackDiamonds = bounded
+                            )
+                        }
+                        return@runCatching SupabaseSaldoResult(cleanUserId, bounded, null)
+                    } catch (e: BackendApiException) {
+                        val missingCol = extractMissingColumnName(e.message)
+                        if (missingCol != null && insertPayload.has(missingCol) && missingCol != "user_id") {
+                            insertPayload.remove(missingCol)
+                            continue
+                        }
+                        if (e.code == "23505" || e.statusCode == 409) {
+                            return@runCatching patchSupabaseSaldoRow(
+                                cleanUrl = cleanUrl,
+                                cleanUserId = cleanUserId,
+                                bounded = bounded,
+                                bearer = bearer,
+                                anonKey = anonKey
+                            )
+                        }
+                        throw e
+                    }
+                }
+            }
+
+            throw (upsertFailure ?: IllegalStateException("Gagal menyinkronkan saldo ke Supabase."))
         }
+    }
+
+    private fun patchSupabaseSaldoRow(
+        cleanUrl: String,
+        cleanUserId: String,
+        bounded: Int,
+        bearer: String,
+        anonKey: String
+    ): SupabaseSaldoResult {
+        val patchPayload = JSONObject().apply {
+            put("diamonds", bounded)
+            put("berlian", bounded)
+        }
+        val encodedUserId = Uri.encode(cleanUserId)
+        var lastErr: Throwable? = null
+        for (attempt in 0 until 3) {
+            val patchReq = Request.Builder()
+                .url("$cleanUrl/rest/v1/saldo_pengguna?user_id=eq.$encodedUserId")
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer $bearer")
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .header("Prefer", "return=representation")
+                .patch(patchPayload.toString().toRequestBody(jsonMediaType))
+                .build()
+            try {
+                val arr = executeSupabaseArray(patchReq)
+                if (arr.length() > 0) {
+                    return parseSupabaseSaldoObject(
+                        arr.getJSONObject(0),
+                        fallbackUserId = cleanUserId,
+                        fallbackDiamonds = bounded
+                    )
+                }
+                return SupabaseSaldoResult(cleanUserId, bounded, null)
+            } catch (e: BackendApiException) {
+                lastErr = e
+                val missingCol = extractMissingColumnName(e.message)
+                if (missingCol != null && patchPayload.has(missingCol)) {
+                    patchPayload.remove(missingCol)
+                    continue
+                }
+                throw e
+            }
+        }
+        throw (lastErr ?: IllegalStateException("Gagal memperbarui baris saldo di Supabase."))
+    }
+
+    private fun parseSupabaseSaldoObject(
+        obj: JSONObject,
+        fallbackUserId: String,
+        fallbackDiamonds: Int
+    ): SupabaseSaldoResult {
+        val hasDiamonds = obj.has("diamonds") && !obj.isNull("diamonds")
+        val hasBerlian = obj.has("berlian") && !obj.isNull("berlian")
+        val resolvedDiamonds = when {
+            hasDiamonds && hasBerlian -> maxOf(
+                obj.optInt("diamonds", 0).coerceAtLeast(0),
+                obj.optInt("berlian", 0).coerceAtLeast(0)
+            )
+            hasDiamonds -> obj.optInt("diamonds", fallbackDiamonds).coerceAtLeast(0)
+            hasBerlian -> obj.optInt("berlian", fallbackDiamonds).coerceAtLeast(0)
+            else -> fallbackDiamonds.coerceAtLeast(0)
+        }
+        return SupabaseSaldoResult(
+            userId = obj.optString("user_id", fallbackUserId).ifBlank { fallbackUserId },
+            diamonds = resolvedDiamonds,
+            updatedAt = obj.optString("updated_at").takeIf { it.isNotBlank() }
+        )
     }
 
     private fun parseAuthResponse(
@@ -841,8 +967,17 @@ class VelvetBackendApi(
     }
 
     private fun extractMissingColumnName(message: String): String? {
-        val match = Regex("Could not find the '([^']+)' column", RegexOption.IGNORE_CASE).find(message)
-        return match?.groupValues?.getOrNull(1)
+        val patterns = listOf(
+            Regex("Could not find the '([^']+)' column", RegexOption.IGNORE_CASE),
+            Regex("column \"([^\"]+)\" of relation", RegexOption.IGNORE_CASE),
+            Regex("column [a-zA-Z0-9_]+\\.([a-zA-Z0-9_]+) does not exist", RegexOption.IGNORE_CASE),
+            Regex("column \"([^\"]+)\" does not exist", RegexOption.IGNORE_CASE)
+        )
+        for (regex in patterns) {
+            val found = regex.find(message)?.groupValues?.getOrNull(1)?.trim()
+            if (!found.isNullOrBlank()) return found
+        }
+        return null
     }
 
     companion object {

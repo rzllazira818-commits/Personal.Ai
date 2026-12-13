@@ -27,6 +27,7 @@ import com.example.data.memory.MemoryExtractor
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.DiamondEconomy
 import com.example.data.preferences.ReplyStyle
+import com.example.data.preferences.SaldoSyncCalculator
 import com.example.data.preferences.SettingsDataStore
 import com.example.auth.GoogleAccountProfile
 import com.example.data.remote.BackendApiException
@@ -44,6 +45,8 @@ import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class MissingAiAccessKeyException :
@@ -83,6 +86,7 @@ class PersonaRepository(
     private val velvetBackendApi: VelvetBackendApi = VelvetBackendApi(),
     private val avatarStorageHelper: AvatarStorageHelper
 ) {
+    private val saldoSyncMutex = Mutex()
     val settingsFlow: Flow<AppSettings> = settingsDataStore.settingsFlow
 
     val characterSummariesFlow: Flow<List<CharacterSummary>> = combine(
@@ -536,13 +540,13 @@ class PersonaRepository(
         )
 
         val base64 = imageBase64Result.getOrElse { err ->
-            settingsDataStore.addDiamonds(DiamondEconomy.COST_REQUEST_PAP)
+            refundDiamondsAndSync(DiamondEconomy.COST_REQUEST_PAP)
             return Result.failure(err)
         }
 
         val savedPath = avatarStorageHelper.saveChatImageBase64(base64)
         if (savedPath.isNullOrBlank()) {
-            settingsDataStore.addDiamonds(DiamondEconomy.COST_REQUEST_PAP)
+            refundDiamondsAndSync(DiamondEconomy.COST_REQUEST_PAP)
             return Result.failure(IllegalStateException("Gagal menyimpan foto Pap karakter."))
         }
 
@@ -627,13 +631,13 @@ class PersonaRepository(
         )
 
         val base64 = frameBase64Result.getOrElse { err ->
-            settingsDataStore.addDiamonds(DiamondEconomy.COST_CREATE_VIDEO)
+            refundDiamondsAndSync(DiamondEconomy.COST_CREATE_VIDEO)
             return Result.failure(err)
         }
 
         val savedThumbPath = avatarStorageHelper.saveChatImageBase64(base64)
         if (savedThumbPath.isNullOrBlank()) {
-            settingsDataStore.addDiamonds(DiamondEconomy.COST_CREATE_VIDEO)
+            refundDiamondsAndSync(DiamondEconomy.COST_CREATE_VIDEO)
             return Result.failure(IllegalStateException("Gagal menyimpan frame video pendek."))
         }
 
@@ -646,7 +650,7 @@ class PersonaRepository(
 
         val savedVideoPath = videoRenderResult.getOrElse { err ->
             avatarStorageHelper.deleteManagedFile(savedThumbPath)
-            settingsDataStore.addDiamonds(DiamondEconomy.COST_CREATE_VIDEO)
+            refundDiamondsAndSync(DiamondEconomy.COST_CREATE_VIDEO)
             return Result.failure(err)
         }
 
@@ -965,7 +969,7 @@ class PersonaRepository(
             characterDao.touchCharacter(characterId, System.currentTimeMillis())
             Result.success(card)
         } catch (t: Throwable) {
-            settingsDataStore.addDiamonds(DiamondEconomy.COST_GACHA_PULL)
+            refundDiamondsAndSync(DiamondEconomy.COST_GACHA_PULL)
             Result.failure(t)
         }
     }
@@ -1104,15 +1108,83 @@ class PersonaRepository(
         return first
     }
 
-    private suspend fun syncBalanceToSupabaseBestEffort(newBalance: Int) {
-        val settings = settingsDataStore.getSettingsOnce()
-        if (settings.userAccountId.isBlank()) return
-        val token = settings.authToken?.takeIf { it.isNotBlank() && !it.startsWith("owner_token_local") }
-        velvetBackendApi.upsertSupabaseSaldo(
-            userId = settings.userAccountId,
-            diamonds = newBalance.coerceAtLeast(0),
-            accessToken = token
+    private suspend fun refundDiamondsAndSync(amount: Int) {
+        settingsDataStore.addDiamonds(amount)
+        reconcileSaldoWithSupabaseBestEffort()
+    }
+
+    private suspend fun reconcileSaldoWithSupabaseBestEffort() {
+        reconcileSaldoWithSupabase()
+    }
+
+    private suspend fun reconcileSaldoWithSupabase(): Result<Int> = saldoSyncMutex.withLock {
+        val snapshot = settingsDataStore.getLocalSaldoSnapshot()
+        if (snapshot.userAccountId.isBlank()) {
+            return@withLock Result.failure(IllegalStateException("ID akun VelvetChat belum tersedia."))
+        }
+        val hasUserJwt = !snapshot.authToken.isNullOrBlank() &&
+            !snapshot.authToken.startsWith("owner_token_local")
+
+        val remoteFetchRes = if (hasUserJwt) {
+            withFreshAccessToken { token ->
+                velvetBackendApi.fetchSupabaseSaldo(
+                    userId = snapshot.userAccountId,
+                    accessToken = token
+                )
+            }
+        } else {
+            velvetBackendApi.fetchSupabaseSaldo(
+                userId = snapshot.userAccountId,
+                accessToken = null
+            )
+        }
+
+        val remoteRow = remoteFetchRes.getOrElse { err ->
+            // Do NOT touch or zero out local diamondBalance when Supabase fetch fails
+            return@withLock Result.failure(err)
+        }
+
+        val plan = SaldoSyncCalculator.computeReconciliationPlan(
+            accountId = snapshot.userAccountId,
+            localBalance = snapshot.diamondBalance,
+            pendingDelta = snapshot.pendingDelta,
+            lastSyncedSupabaseSaldo = snapshot.lastSyncedSupabaseSaldo,
+            lastSyncedAccountId = snapshot.lastSyncedAccountId,
+            remoteSaldo = remoteRow?.diamonds,
+            isOwnerOrVip = snapshot.isOwnerOrVip
         )
+
+        val authoritativeRemote = if (plan.needsRemoteUpsert) {
+            val upsertRes = if (hasUserJwt) {
+                withFreshAccessToken { token ->
+                    velvetBackendApi.upsertSupabaseSaldo(
+                        userId = snapshot.userAccountId,
+                        diamonds = plan.targetRemoteSaldo,
+                        accessToken = token
+                    )
+                }
+            } else {
+                velvetBackendApi.upsertSupabaseSaldo(
+                    userId = snapshot.userAccountId,
+                    diamonds = plan.targetRemoteSaldo,
+                    accessToken = null
+                )
+            }
+            val upserted = upsertRes.getOrElse { err ->
+                // Upsert failed: keep local diamondBalance & pendingDelta untouched
+                return@withLock Result.failure(err)
+            }
+            upserted.diamonds
+        } else {
+            remoteRow!!.diamonds
+        }
+
+        val committed = settingsDataStore.commitReconciledSupabaseSaldo(
+            accountId = snapshot.userAccountId,
+            remoteAuthoritativeBalance = authoritativeRemote,
+            appliedDelta = snapshot.pendingDelta
+        )
+        Result.success(committed)
     }
 
     private suspend fun syncCharacterToSupabaseBestEffort(entity: CharacterEntity) {
@@ -1209,23 +1281,6 @@ class PersonaRepository(
                 val finalUsername = upsertedProfile?.username ?: baseUsername
                 val finalDisplay = upsertedProfile?.namaTampilan ?: baseDisplay
 
-                val saldoRow = velvetBackendApi.fetchSupabaseSaldo(
-                    userId = session.velvetUserId,
-                    accessToken = accessToken
-                ).getOrNull()
-                val initialSaldo = if (isOwner) {
-                    maxOf(saldoRow?.diamonds ?: 0, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
-                } else {
-                    saldoRow?.diamonds ?: 0
-                }
-                if (saldoRow == null) {
-                    velvetBackendApi.upsertSupabaseSaldo(
-                        userId = session.velvetUserId,
-                        diamonds = initialSaldo,
-                        accessToken = accessToken
-                    )
-                }
-
                 settingsDataStore.saveSupabaseAuthSession(
                     accessToken = accessToken,
                     refreshToken = session.refreshToken,
@@ -1236,8 +1291,9 @@ class PersonaRepository(
                     displayName = finalDisplay,
                     authProvider = "google",
                     photoUrl = profile.photoUrl,
-                    remoteSaldo = initialSaldo
+                    remoteSaldo = null
                 )
+                reconcileSaldoWithSupabase()
                 pushLocalOwnedCharactersToSupabaseBestEffort(accessToken, session.velvetUserId, finalUsername)
                 Result.success(isOwner)
             },
@@ -1268,7 +1324,6 @@ class PersonaRepository(
             val token = session.accessToken
                 ?: throw IllegalStateException("Sesi Supabase tidak valid. Silakan coba lagi.")
             val velvetId = session.velvetUserId
-            val isOwner = cleanEmail.equals(AppSettings.OWNER_EMAIL, ignoreCase = true)
 
             val remoteProfile = velvetBackendApi.fetchUserProfileById(
                 userId = velvetId,
@@ -1295,23 +1350,6 @@ class PersonaRepository(
                 )
             }
 
-            val saldoRow = velvetBackendApi.fetchSupabaseSaldo(
-                userId = velvetId,
-                accessToken = token
-            ).getOrNull()
-            val resolvedSaldo = if (isOwner) {
-                maxOf(saldoRow?.diamonds ?: 0, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
-            } else {
-                saldoRow?.diamonds ?: 0
-            }
-            if (saldoRow == null) {
-                velvetBackendApi.upsertSupabaseSaldo(
-                    userId = velvetId,
-                    diamonds = resolvedSaldo,
-                    accessToken = token
-                )
-            }
-
             settingsDataStore.saveSupabaseAuthSession(
                 accessToken = token,
                 refreshToken = session.refreshToken,
@@ -1322,8 +1360,12 @@ class PersonaRepository(
                 displayName = resolvedDisplay,
                 authProvider = "supabase",
                 photoUrl = null,
-                remoteSaldo = resolvedSaldo
+                remoteSaldo = null
             )
+
+            val resolvedSaldo = reconcileSaldoWithSupabase().getOrElse {
+                settingsDataStore.getSettingsOnce().diamondBalance
+            }
 
             pushLocalOwnedCharactersToSupabaseBestEffort(token, velvetId, resolvedUsername)
 
@@ -1399,21 +1441,6 @@ class PersonaRepository(
                         ?: IllegalStateException("Gagal menyimpan profil pengguna ke Supabase."))
                 }
 
-                val existingSaldo = velvetBackendApi.fetchSupabaseSaldo(
-                    userId = velvetId,
-                    accessToken = token
-                ).getOrNull()
-                val initialSaldo = if (isOwner) {
-                    maxOf(existingSaldo?.diamonds ?: 0, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
-                } else {
-                    existingSaldo?.diamonds ?: currentSettings.diamondBalance.coerceAtLeast(0)
-                }
-                velvetBackendApi.upsertSupabaseSaldo(
-                    userId = velvetId,
-                    diamonds = initialSaldo,
-                    accessToken = token
-                )
-
                 settingsDataStore.saveSupabaseAuthSession(
                     accessToken = token,
                     refreshToken = session.refreshToken,
@@ -1424,8 +1451,10 @@ class PersonaRepository(
                     displayName = cleanDisplay,
                     authProvider = "supabase",
                     photoUrl = null,
-                    remoteSaldo = initialSaldo
+                    remoteSaldo = null
                 )
+
+                reconcileSaldoWithSupabase()
 
                 pushLocalOwnedCharactersToSupabaseBestEffort(token, velvetId, rawUsername)
             }
@@ -1449,6 +1478,8 @@ class PersonaRepository(
                     ?: settings.accountUsername
                 val finalDisplay = remoteProfile?.namaTampilan?.takeIf { it.isNotBlank() }
                     ?: settings.userName
+                val activeAccountId = remoteProfile?.userId?.takeIf { it.isNotBlank() }
+                    ?: settings.userAccountId
 
                 if (remoteProfile != null) {
                     settingsDataStore.updateSupabaseProfileFields(
@@ -1465,28 +1496,14 @@ class PersonaRepository(
                     )
                 }
 
-                val saldoRow = velvetBackendApi.fetchSupabaseSaldo(
-                    userId = settings.userAccountId,
-                    accessToken = token
-                ).getOrThrow()
-
-                val finalSaldo = if (saldoRow != null) {
-                    settingsDataStore.setDiamondsFromCloud(saldoRow.diamonds)
-                } else {
-                    velvetBackendApi.upsertSupabaseSaldo(
-                        userId = settings.userAccountId,
-                        diamonds = settings.diamondBalance,
-                        accessToken = token
-                    )
-                    settings.diamondBalance
-                }
+                val finalSaldo = reconcileSaldoWithSupabase().getOrThrow()
 
                 if (!finalUsername.isNullOrBlank()) {
-                    pushLocalOwnedCharactersToSupabaseBestEffort(token, settings.userAccountId, finalUsername)
+                    pushLocalOwnedCharactersToSupabaseBestEffort(token, activeAccountId, finalUsername)
                 }
 
                 AccountSyncSummary(
-                    accountId = settings.userAccountId,
+                    accountId = activeAccountId,
                     username = finalUsername,
                     displayName = finalDisplay,
                     email = settings.accountEmail,
@@ -1508,8 +1525,8 @@ class PersonaRepository(
             amount = amount,
             actionLabel = actionLabel,
             itemKey = itemKey
-        ).onSuccess { newBal ->
-            syncBalanceToSupabaseBestEffort(newBal)
+        ).onSuccess {
+            reconcileSaldoWithSupabaseBestEffort()
         }
     }
 
@@ -1536,8 +1553,8 @@ class PersonaRepository(
     }
 
     suspend fun skipEnergyCooldownWithDiamonds(): Result<Int> {
-        return settingsDataStore.skipEnergyCooldownWithDiamonds().onSuccess { newBal ->
-            syncBalanceToSupabaseBestEffort(newBal)
+        return settingsDataStore.skipEnergyCooldownWithDiamonds().onSuccess {
+            reconcileSaldoWithSupabaseBestEffort()
         }
     }
 
@@ -1577,32 +1594,30 @@ class PersonaRepository(
 
     suspend fun unlockAdultMode30DaysWithDiamonds(): Result<Long> {
         return settingsDataStore.unlockAdultMode30DaysWithDiamonds().onSuccess {
-            val bal = settingsDataStore.getSettingsOnce().diamondBalance
-            syncBalanceToSupabaseBestEffort(bal)
+            reconcileSaldoWithSupabaseBestEffort()
         }
     }
 
-    suspend fun activateOwnerVipPermanent() =
+    suspend fun activateOwnerVipPermanent() {
         settingsDataStore.activateOwnerVipPermanent()
+        reconcileSaldoWithSupabaseBestEffort()
+    }
 
     suspend fun claimDailyLoginMission(): Result<Int> {
         return settingsDataStore.claimDailyLoginMission().onSuccess {
-            val bal = settingsDataStore.getSettingsOnce().diamondBalance
-            syncBalanceToSupabaseBestEffort(bal)
+            reconcileSaldoWithSupabaseBestEffort()
         }
     }
 
     suspend fun claimDailyChatMission(): Result<Int> {
         return settingsDataStore.claimDailyChatMission().onSuccess {
-            val bal = settingsDataStore.getSettingsOnce().diamondBalance
-            syncBalanceToSupabaseBestEffort(bal)
+            reconcileSaldoWithSupabaseBestEffort()
         }
     }
 
     suspend fun claimDailyExportMission(): Result<Int> {
         return settingsDataStore.claimDailyExportMission().onSuccess {
-            val bal = settingsDataStore.getSettingsOnce().diamondBalance
-            syncBalanceToSupabaseBestEffort(bal)
+            reconcileSaldoWithSupabaseBestEffort()
         }
     }
 
@@ -1634,7 +1649,7 @@ class PersonaRepository(
         if (spendRes.isFailure) {
             return Result.failure(spendRes.exceptionOrNull()!!)
         }
-        syncBalanceToSupabaseBestEffort(spendRes.getOrThrow())
+        reconcileSaldoWithSupabaseBestEffort()
 
         val finalCode = if (cleanCustom != null) {
             cleanCustom
@@ -1686,12 +1701,13 @@ class PersonaRepository(
             }
             giftCodeDao.recordClaim(localGift.code, now)
             val newBalance = settingsDataStore.addDiamonds(localGift.amount)
-            syncBalanceToSupabaseBestEffort(newBalance)
+            reconcileSaldoWithSupabaseBestEffort()
+            val latestBalance = settingsDataStore.getSettingsOnce().diamondBalance
             return Result.success(
                 DiamondEconomy.RedeemOutcome.DiamondsAdded(
                     code = localGift.code,
                     reward = localGift.amount,
-                    newBalance = newBalance
+                    newBalance = latestBalance
                 )
             )
         } else if (normalized.startsWith("GIFT-")) {
@@ -1700,31 +1716,22 @@ class PersonaRepository(
             )
         }
 
-        return settingsDataStore.redeemDiamondCode(normalized).onSuccess { outcome ->
+        return settingsDataStore.redeemDiamondCode(normalized).mapCatching { outcome ->
             if (outcome is DiamondEconomy.RedeemOutcome.DiamondsAdded) {
-                syncBalanceToSupabaseBestEffort(outcome.newBalance)
+                val synced = reconcileSaldoWithSupabase().getOrNull()
+                if (synced != null) {
+                    outcome.copy(newBalance = synced)
+                } else {
+                    outcome
+                }
+            } else {
+                outcome
             }
         }
     }
 
     suspend fun syncSupabaseBalance(): Result<Int> {
-        val settings = settingsDataStore.getSettingsOnce()
-        val accountId = settings.userAccountId
-        if (accountId.isBlank()) {
-            return Result.failure(IllegalStateException("ID akun VelvetChat belum tersedia."))
-        }
-        val token = settings.authToken?.takeIf { it.isNotBlank() && !it.startsWith("owner_token_local") }
-        val result = velvetBackendApi.fetchSupabaseSaldo(
-            userId = accountId,
-            accessToken = token
-        )
-        return result.mapCatching { record ->
-            if (record != null) {
-                settingsDataStore.syncDiamondsFromSupabase(record.diamonds.coerceAtLeast(0))
-            } else {
-                settings.diamondBalance
-            }
-        }
+        return reconcileSaldoWithSupabase()
     }
 
     suspend fun searchPlayers(query: String): Result<List<SupabasePlayerProfile>> {

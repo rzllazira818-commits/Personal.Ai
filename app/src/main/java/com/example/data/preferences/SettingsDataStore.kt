@@ -261,6 +261,16 @@ data class AppSettings(
 class SessionEnergyCooldownException(val remainingMillis: Long) :
     IllegalStateException("Energi obrolan sesi habis. Tunggu jeda 30 menit atau lewati dengan 15 Diamond.")
 
+data class LocalSaldoSnapshot(
+    val userAccountId: String,
+    val diamondBalance: Int,
+    val pendingDelta: Int,
+    val lastSyncedSupabaseSaldo: Int,
+    val lastSyncedAccountId: String?,
+    val authToken: String?,
+    val isOwnerOrVip: Boolean
+)
+
 class SettingsDataStore(private val context: Context) {
     private val keyApiKey = stringPreferencesKey("gemini_api_key")
     private val keyModelName = stringPreferencesKey("gemini_model_name")
@@ -302,6 +312,9 @@ class SettingsDataStore(private val context: Context) {
     private val keyAccountEmail = stringPreferencesKey("velvet_account_email")
     private val keyOwnedServerItems = stringSetPreferencesKey("velvet_owned_server_items")
     private val keyDiamondHistoryJson = stringPreferencesKey("velvet_diamond_history_json")
+    private val keyLastSyncedSupabaseSaldo = intPreferencesKey("velvet_last_synced_supabase_saldo")
+    private val keyPendingDiamondDelta = intPreferencesKey("velvet_pending_diamond_delta")
+    private val keyLastSyncedAccountId = stringPreferencesKey("velvet_last_synced_saldo_account_id")
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val storedModel = prefs[keyModelName]
@@ -627,6 +640,11 @@ class SettingsDataStore(private val context: Context) {
 
         context.settingsDataStore.edit { prefs ->
             ensureGuestAccountId(prefs)
+            val prevAccountId = prefs[keyUserAccountId]
+            val resolvedAccountId = if (isOwner) AppSettings.OWNER_ACCOUNT_ID else velvetUserId.trim()
+            val accountChanged = !prevAccountId.isNullOrBlank() &&
+                !prevAccountId.equals(resolvedAccountId, ignoreCase = true)
+
             prefs[keyAuthToken] = accessToken.trim()
             if (!refreshToken.isNullOrBlank()) {
                 prefs[keySupabaseRefreshToken] = refreshToken.trim()
@@ -637,7 +655,7 @@ class SettingsDataStore(private val context: Context) {
                 prefs[keySupabaseAuthUserId] = authUserId.trim()
             }
             prefs[keyAuthProvider] = authProvider
-            prefs[keyUserAccountId] = if (isOwner) AppSettings.OWNER_ACCOUNT_ID else velvetUserId.trim()
+            prefs[keyUserAccountId] = resolvedAccountId
 
             if (cleanEmail != null) {
                 prefs[keyAccountEmail] = cleanEmail
@@ -668,6 +686,13 @@ class SettingsDataStore(private val context: Context) {
                 prefs[keyUserName] = resolvedName.take(32)
             }
 
+            if (accountChanged && remoteSaldo == null) {
+                prefs[keyDiamondBalance] = 0
+                prefs[keyPendingDiamondDelta] = 0
+                prefs[keyLastSyncedSupabaseSaldo] = -1
+                prefs.remove(keyLastSyncedAccountId)
+            }
+
             if (isOwner) {
                 prefs[keyOwnerBypass] = true
                 prefs[keyVipUnlocked] = true
@@ -677,14 +702,24 @@ class SettingsDataStore(private val context: Context) {
                     prefs[keyAdultMode] = true
                 }
                 val baseBal = remoteSaldo ?: (prefs[keyDiamondBalance] ?: 0)
-                prefs[keyDiamondBalance] = maxOf(baseBal, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
+                val targetBal = maxOf(baseBal, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
+                prefs[keyDiamondBalance] = targetBal
+                if (remoteSaldo != null) {
+                    prefs[keyLastSyncedSupabaseSaldo] = targetBal
+                    prefs[keyPendingDiamondDelta] = 0
+                    prefs[keyLastSyncedAccountId] = resolvedAccountId
+                }
                 prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
                 prefs[keyEnergyCooldownUntil] = 0L
             } else {
                 prefs[keyOwnerBypass] = false
                 prefs[keyVipUnlocked] = false
                 if (remoteSaldo != null) {
-                    prefs[keyDiamondBalance] = remoteSaldo.coerceAtLeast(0)
+                    val boundedRemote = remoteSaldo.coerceAtLeast(0)
+                    prefs[keyDiamondBalance] = boundedRemote
+                    prefs[keyLastSyncedSupabaseSaldo] = boundedRemote
+                    prefs[keyPendingDiamondDelta] = 0
+                    prefs[keyLastSyncedAccountId] = resolvedAccountId
                 }
                 val now = System.currentTimeMillis()
                 val has30DayPass = (prefs[keyAdultModeExpiresAt] ?: 0L) > now
@@ -738,6 +773,9 @@ class SettingsDataStore(private val context: Context) {
             prefs.remove(keyDiamondHistoryJson)
             prefs[keyRedeemedCodes] = emptySet()
             prefs[keyDiamondBalance] = 0
+            prefs[keyPendingDiamondDelta] = 0
+            prefs[keyLastSyncedSupabaseSaldo] = -1
+            prefs.remove(keyLastSyncedAccountId)
             prefs[keyOwnerBypass] = false
             prefs[keyVipUnlocked] = false
             prefs[keyAdultMode] = false
@@ -828,6 +866,7 @@ class SettingsDataStore(private val context: Context) {
             } else if (currentBalance >= DiamondEconomy.COST_ADULT_MODE_30_DAYS) {
                 expiresAtResult = now + DiamondEconomy.ADULT_MODE_DURATION_MILLIS
                 prefs[keyDiamondBalance] = currentBalance - DiamondEconomy.COST_ADULT_MODE_30_DAYS
+                prefs[keyPendingDiamondDelta] = (prefs[keyPendingDiamondDelta] ?: 0) - DiamondEconomy.COST_ADULT_MODE_30_DAYS
                 prefs[keyAdultModePurchased] = true
                 prefs[keyAdultModeExpiresAt] = expiresAtResult
                 prefs[keyAgeVerified] = true
@@ -850,6 +889,11 @@ class SettingsDataStore(private val context: Context) {
     suspend fun activateOwnerVipPermanent() {
         context.settingsDataStore.edit { prefs ->
             ensureGuestAccountId(prefs)
+            if (!prefs[keyLastSyncedAccountId].equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)) {
+                prefs[keyLastSyncedSupabaseSaldo] = -1
+                prefs[keyPendingDiamondDelta] = 0
+                prefs.remove(keyLastSyncedAccountId)
+            }
             prefs[keyUserAccountId] = AppSettings.OWNER_ACCOUNT_ID
             prefs[keyVipUnlocked] = true
             prefs[keyOwnerBypass] = true
@@ -878,6 +922,7 @@ class SettingsDataStore(private val context: Context) {
             val current = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
             updated = current + amount
             prefs[keyDiamondBalance] = updated
+            prefs[keyPendingDiamondDelta] = (prefs[keyPendingDiamondDelta] ?: 0) + amount
             syncOwnerPrefsIfMatched(prefs)
             if (isOwnerPrefs(prefs)) {
                 updated = maxOf(updated, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
@@ -886,34 +931,84 @@ class SettingsDataStore(private val context: Context) {
         return updated
     }
 
-    suspend fun syncDiamondsFromSupabase(supabaseBalance: Int): Int {
-        if (supabaseBalance < 0) return getSettingsOnce().diamondBalance
-        var updated = 0
-        context.settingsDataStore.edit { prefs ->
-            val current = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
-            updated = maxOf(current, supabaseBalance)
-            prefs[keyDiamondBalance] = updated
-            syncOwnerPrefsIfMatched(prefs)
-            if (isOwnerPrefs(prefs)) {
-                updated = maxOf(updated, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
-            }
+    suspend fun getLocalSaldoSnapshot(): LocalSaldoSnapshot {
+        val prefs = context.settingsDataStore.data.first()
+        val ownerBypass = isOwnerPrefs(prefs)
+        val vipUnlocked = (prefs[keyVipUnlocked] ?: false) || ownerBypass
+        val hasPrivilege = ownerBypass || vipUnlocked
+
+        val guestFallbackId = prefs[keyGuestAccountId]?.takeIf {
+            it.isNotBlank() && !it.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)
+        } ?: "VC-104829"
+        val rawAccountId = prefs[keyUserAccountId]?.takeIf { it.isNotBlank() }
+        val resolvedAccountId = if (ownerBypass) {
+            AppSettings.OWNER_ACCOUNT_ID
+        } else if (rawAccountId != null && !rawAccountId.equals(AppSettings.OWNER_ACCOUNT_ID, ignoreCase = true)) {
+            rawAccountId
+        } else {
+            guestFallbackId
         }
-        return updated
+
+        val storedDiamonds = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
+        val effectiveDiamonds = if (hasPrivilege) {
+            maxOf(storedDiamonds, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
+        } else {
+            storedDiamonds
+        }
+
+        return LocalSaldoSnapshot(
+            userAccountId = resolvedAccountId,
+            diamondBalance = effectiveDiamonds,
+            pendingDelta = prefs[keyPendingDiamondDelta] ?: 0,
+            lastSyncedSupabaseSaldo = prefs[keyLastSyncedSupabaseSaldo] ?: -1,
+            lastSyncedAccountId = prefs[keyLastSyncedAccountId]?.takeIf { it.isNotBlank() },
+            authToken = prefs[keyAuthToken]?.takeIf { it.isNotBlank() },
+            isOwnerOrVip = hasPrivilege
+        )
     }
 
-    suspend fun setDiamondsFromCloud(supabaseBalance: Int): Int {
-        if (supabaseBalance < 0) return getSettingsOnce().diamondBalance
-        var updated = 0
+    suspend fun commitReconciledSupabaseSaldo(
+        accountId: String,
+        remoteAuthoritativeBalance: Int,
+        appliedDelta: Int
+    ): Int {
+        val cleanAccountId = accountId.trim()
+        var committedBalance = remoteAuthoritativeBalance.coerceAtLeast(0)
         context.settingsDataStore.edit { prefs ->
             syncOwnerPrefsIfMatched(prefs)
-            updated = if (isOwnerPrefs(prefs)) {
-                maxOf(supabaseBalance, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
+            val isOwnerOrVip = isOwnerPrefs(prefs) || (prefs[keyVipUnlocked] == true)
+            val currentAccountId = if (isOwnerPrefs(prefs)) {
+                AppSettings.OWNER_ACCOUNT_ID
             } else {
-                supabaseBalance.coerceAtLeast(0)
+                prefs[keyUserAccountId]?.takeIf { it.isNotBlank() }
+                    ?: prefs[keyGuestAccountId]?.takeIf { it.isNotBlank() }
+                    ?: "VC-104829"
             }
-            prefs[keyDiamondBalance] = updated
+
+            // Do not overwrite if user switched account while network request was in flight
+            if (!currentAccountId.equals(cleanAccountId, ignoreCase = true)) {
+                val existing = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
+                committedBalance = if (isOwnerOrVip) {
+                    maxOf(existing, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
+                } else {
+                    existing
+                }
+                return@edit
+            }
+
+            val remainingPending = (prefs[keyPendingDiamondDelta] ?: 0) - appliedDelta
+            val nextLocal = SaldoSyncCalculator.computeCommittedLocalSaldo(
+                remoteAuthoritativeBalance = remoteAuthoritativeBalance,
+                remainingPendingDelta = remainingPending,
+                isOwnerOrVip = isOwnerOrVip
+            )
+            prefs[keyDiamondBalance] = nextLocal
+            prefs[keyLastSyncedSupabaseSaldo] = remoteAuthoritativeBalance.coerceAtLeast(0)
+            prefs[keyPendingDiamondDelta] = remainingPending
+            prefs[keyLastSyncedAccountId] = currentAccountId
+            committedBalance = nextLocal
         }
-        return updated
+        return committedBalance
     }
 
     suspend fun recordOwnedItem(itemKey: String) {
@@ -956,6 +1051,9 @@ class SettingsDataStore(private val context: Context) {
             } else {
                 newBalance = currentBalance - amount
                 prefs[keyDiamondBalance] = newBalance
+                if (amount > 0) {
+                    prefs[keyPendingDiamondDelta] = (prefs[keyPendingDiamondDelta] ?: 0) - amount
+                }
             }
         }
 
@@ -1038,6 +1136,7 @@ class SettingsDataStore(private val context: Context) {
             } else {
                 finalBalance = currentBalance - DiamondEconomy.COST_SKIP_COOLDOWN
                 prefs[keyDiamondBalance] = finalBalance
+                prefs[keyPendingDiamondDelta] = (prefs[keyPendingDiamondDelta] ?: 0) - DiamondEconomy.COST_SKIP_COOLDOWN
                 prefs[keySessionEnergy] = DiamondEconomy.MAX_SESSION_ENERGY
                 prefs[keyEnergyCooldownUntil] = 0L
             }
@@ -1121,6 +1220,7 @@ class SettingsDataStore(private val context: Context) {
                 prefs[keyDailyLoginClaimed] = true
                 val cur = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
                 prefs[keyDiamondBalance] = cur + DiamondEconomy.REWARD_DAILY_LOGIN
+                prefs[keyPendingDiamondDelta] = (prefs[keyPendingDiamondDelta] ?: 0) + DiamondEconomy.REWARD_DAILY_LOGIN
                 syncOwnerPrefsIfMatched(prefs)
             }
         }
@@ -1146,6 +1246,7 @@ class SettingsDataStore(private val context: Context) {
                     prefs[keyDailyChatClaimed] = true
                     val cur = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
                     prefs[keyDiamondBalance] = cur + DiamondEconomy.REWARD_DAILY_CHAT_15
+                    prefs[keyPendingDiamondDelta] = (prefs[keyPendingDiamondDelta] ?: 0) + DiamondEconomy.REWARD_DAILY_CHAT_15
                     syncOwnerPrefsIfMatched(prefs)
                 }
             }
@@ -1171,6 +1272,7 @@ class SettingsDataStore(private val context: Context) {
                     prefs[keyDailyExportClaimed] = true
                     val cur = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
                     prefs[keyDiamondBalance] = cur + DiamondEconomy.REWARD_DAILY_EXPORT
+                    prefs[keyPendingDiamondDelta] = (prefs[keyPendingDiamondDelta] ?: 0) + DiamondEconomy.REWARD_DAILY_EXPORT
                     syncOwnerPrefsIfMatched(prefs)
                 }
             }
@@ -1211,6 +1313,7 @@ class SettingsDataStore(private val context: Context) {
                 val cur = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
                 updatedBalance = cur + entry.reward
                 prefs[keyDiamondBalance] = updatedBalance
+                prefs[keyPendingDiamondDelta] = (prefs[keyPendingDiamondDelta] ?: 0) + entry.reward
                 syncOwnerPrefsIfMatched(prefs)
                 if (isOwnerPrefs(prefs)) {
                     updatedBalance = maxOf(updatedBalance, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)

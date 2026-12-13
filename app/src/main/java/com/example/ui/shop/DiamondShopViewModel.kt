@@ -78,6 +78,8 @@ class DiamondShopViewModel(
             val settings = repository.settingsFlow.first()
             if (settings.isBackendSynced) {
                 repository.refreshAccountStateFromServer()
+            } else {
+                repository.syncSupabaseBalance()
             }
         }
     }
