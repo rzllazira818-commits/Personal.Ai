@@ -15,11 +15,14 @@ import kotlinx.coroutines.launch
 data class CharacterPhoneUiState(
     val character: CharacterEntity? = null,
     val phoneData: CharacterPhoneData? = null,
+    val economyState: CharacterPhoneEconomyState? = null,
     val activeApp: PhoneAppId? = null,
     val selectedMessageIndex: Int? = null,
     val selectedPhotoPath: String? = null,
     val isSyncing: Boolean = false,
     val syncError: String? = null,
+    val economyNotice: String? = null,
+    val economyNoticeIsError: Boolean = false,
     val isLoading: Boolean = true
 )
 
@@ -33,22 +36,25 @@ class CharacterPhoneViewModel(
     private val selectedPhotoPathFlow = MutableStateFlow<String?>(null)
     private val isSyncingFlow = MutableStateFlow(false)
     private val syncErrorFlow = MutableStateFlow<String?>(null)
+    private val economyNoticeFlow = MutableStateFlow<Pair<String, Boolean>?>(null)
 
     private val repoDataFlow = combine(
         repository.observeCharacter(characterId),
         repository.observeMessages(characterId),
         repository.observeGachaCards(characterId),
-        repository.observeGachaPool(characterId)
-    ) { character, messages, unlockedCards, poolCards ->
+        repository.observeGachaPool(characterId),
+        repository.observeCharacterPhoneEconomy(characterId)
+    ) { character, messages, unlockedCards, poolCards, economy ->
         val phoneData = character?.let {
             CharacterPhoneGenerator.fromStoredOrFallback(
                 character = it,
                 messages = messages,
                 unlockedCards = unlockedCards,
-                poolCards = poolCards
+                poolCards = poolCards,
+                economyLoyaltyDelta = economy?.loyaltyModifier ?: 0
             )
         }
-        character to phoneData
+        Triple(character, phoneData, economy)
     }
 
     private val navStateFlow = combine(
@@ -63,16 +69,20 @@ class CharacterPhoneViewModel(
 
     val uiState: StateFlow<CharacterPhoneUiState> = combine(
         repoDataFlow,
-        navStateFlow
-    ) { (character, phoneData), controls ->
+        navStateFlow,
+        economyNoticeFlow
+    ) { (character, phoneData, economy), controls, notice ->
         CharacterPhoneUiState(
             character = character,
             phoneData = phoneData,
+            economyState = economy,
             activeApp = controls.activeApp,
             selectedMessageIndex = controls.selectedMessageIndex,
             selectedPhotoPath = controls.selectedPhotoPath,
             isSyncing = controls.isSyncing,
             syncError = controls.syncError,
+            economyNotice = notice?.first,
+            economyNoticeIsError = notice?.second ?: false,
             isLoading = false
         )
     }.stateIn(
@@ -111,10 +121,15 @@ class CharacterPhoneViewModel(
         syncErrorFlow.value = null
     }
 
+    fun dismissEconomyNotice() {
+        economyNoticeFlow.value = null
+    }
+
     fun openApp(appId: PhoneAppId) {
         activeAppFlow.value = appId
         selectedMessageIndexFlow.value = null
         selectedPhotoPathFlow.value = null
+        economyNoticeFlow.value = null
     }
 
     fun openMessageThread(index: Int) {
@@ -123,6 +138,71 @@ class CharacterPhoneViewModel(
 
     fun openPhotoPreview(path: String) {
         selectedPhotoPathFlow.value = path
+    }
+
+    fun completeWorkMission(missionId: String, selectedOptionIndex: Int) {
+        runEconomyAction {
+            repository.completePhoneWorkMission(characterId, missionId, selectedOptionIndex)
+        }
+    }
+
+    fun triggerCharacterWork() {
+        runEconomyAction {
+            repository.triggerCharacterWorkActivity(characterId)
+        }
+    }
+
+    fun buyShopItem(itemId: String) {
+        runEconomyAction {
+            repository.buyPhoneShopItem(characterId, itemId)
+        }
+    }
+
+    fun giveGiftItem(itemId: String) {
+        runEconomyAction {
+            repository.giveInventoryItemAsGift(characterId, itemId)
+        }
+    }
+
+    fun marryWithDowry() {
+        runEconomyAction {
+            repository.marryWithDowry(characterId)
+        }
+    }
+
+    fun requestJointWallet() {
+        runEconomyAction {
+            repository.requestJointWallet(characterId)
+        }
+    }
+
+    fun executeSharedTransfer(action: JointTransferAction, amountRp: Long) {
+        runEconomyAction {
+            repository.executeSharedTransfer(characterId, action, amountRp)
+        }
+    }
+
+    fun applyForBankLoan(offerId: String) {
+        runEconomyAction {
+            repository.applyForBankLoan(characterId, offerId)
+        }
+    }
+
+    fun payBankLoan(loanId: String, payFull: Boolean, useJointWallet: Boolean) {
+        runEconomyAction {
+            repository.payBankLoanInstallment(characterId, loanId, payFull, useJointWallet)
+        }
+    }
+
+    private fun runEconomyAction(block: suspend () -> Result<String>) {
+        viewModelScope.launch {
+            val result = block()
+            result.onSuccess { msg ->
+                economyNoticeFlow.value = msg to false
+            }.onFailure { err ->
+                economyNoticeFlow.value = (err.message ?: "Terjadi kesalahan.") to true
+            }
+        }
     }
 
     fun navigateBackInPhone(): Boolean {
@@ -136,6 +216,7 @@ class CharacterPhoneViewModel(
         }
         if (activeAppFlow.value != null) {
             activeAppFlow.value = null
+            economyNoticeFlow.value = null
             return true
         }
         return false

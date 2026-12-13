@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.CharacterEntity
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import java.io.File
@@ -58,14 +60,30 @@ import java.io.File
 @Composable
 fun PhoneAppDetailContent(
     appId: PhoneAppId,
+    character: CharacterEntity,
     phoneData: CharacterPhoneData,
+    economyState: CharacterPhoneEconomyState?,
     selectedMessageIndex: Int?,
     selectedPhotoPath: String?,
     onBack: () -> Unit,
+    onOpenApp: (PhoneAppId) -> Unit,
     onSelectMessageThread: (Int) -> Unit,
     onSelectPhoto: (String) -> Unit,
+    onCompleteWorkMission: (String, Int) -> Unit,
+    onTriggerCharacterWork: () -> Unit,
+    onBuyShopItem: (String) -> Unit,
+    onGiveGiftItem: (String) -> Unit,
+    onMarryWithDowry: () -> Unit,
+    onRequestJointWallet: () -> Unit,
+    onSharedTransfer: (JointTransferAction, Long) -> Unit,
+    onApplyBankLoan: (String) -> Unit,
+    onPayBankLoan: (String, Boolean, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val activeEconomy = economyState ?: remember(character.id) {
+        CharacterPhoneEconomyEngine.fromEntityOrInit(character, null)
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -99,7 +117,7 @@ fun PhoneAppDetailContent(
                         color = Color.White
                     )
                     Text(
-                        text = "HP Pribadi ${phoneData.characterName} • Gratis",
+                        text = "HP Pribadi ${phoneData.characterName} • ${CharacterPhoneEconomyEngine.formatRupiah(activeEconomy.userWalletRp)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF94A3B8)
                     )
@@ -113,6 +131,33 @@ fun PhoneAppDetailContent(
                 .weight(1f)
         ) {
             when (appId) {
+                PhoneAppId.ECONOMY_BANK -> EconomyBankAppView(
+                    character = character,
+                    phoneData = phoneData,
+                    economy = activeEconomy,
+                    onTriggerCharacterWork = onTriggerCharacterWork,
+                    onMarryWithDowry = onMarryWithDowry,
+                    onRequestJointWallet = onRequestJointWallet,
+                    onSharedTransfer = onSharedTransfer,
+                    onApplyBankLoan = onApplyBankLoan,
+                    onPayBankLoan = onPayBankLoan,
+                    onOpenWorkMissions = { onOpenApp(PhoneAppId.WORK_MISSIONS) },
+                    onOpenShop = { onOpenApp(PhoneAppId.SECOND_HAND) }
+                )
+                PhoneAppId.WORK_MISSIONS -> WorkMissionsAppView(
+                    character = character,
+                    economy = activeEconomy,
+                    onCompleteMission = onCompleteWorkMission,
+                    onOpenShop = { onOpenApp(PhoneAppId.SECOND_HAND) }
+                )
+                PhoneAppId.SECOND_HAND -> InteractivePhoneShopAppView(
+                    character = character,
+                    phoneData = phoneData,
+                    economy = activeEconomy,
+                    onBuyItem = onBuyShopItem,
+                    onGiveGift = onGiveGiftItem,
+                    onOpenWorkMissions = { onOpenApp(PhoneAppId.WORK_MISSIONS) }
+                )
                 PhoneAppId.MESSAGES -> MessagesAppView(
                     characterName = phoneData.characterName,
                     items = phoneData.regularMessages,

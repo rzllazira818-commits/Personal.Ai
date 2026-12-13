@@ -19,6 +19,7 @@ class PersonaApplication : Application() {
             gachaPoolCardDao = db.gachaPoolCardDao(),
             characterMemoryDao = db.characterMemoryDao(),
             giftCodeDao = db.giftCodeDao(),
+            characterPhoneEconomyDao = db.characterPhoneEconomyDao(),
             settingsDataStore = SettingsDataStore(this),
             geminiApiService = GeminiApiService(),
             velvetBackendApi = VelvetBackendApi(),

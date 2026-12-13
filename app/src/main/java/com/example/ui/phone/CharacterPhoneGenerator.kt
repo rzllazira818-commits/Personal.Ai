@@ -55,7 +55,9 @@ enum class PhoneAppId(
     PRIVATE_PHONE("Private Phone"),
     DIARY("Diary"),
     SCREEN_ACTIVITY("Screen Activity"),
-    CONTACTS("Contacts")
+    CONTACTS("Contacts"),
+    ECONOMY_BANK("Dompet & Bank"),
+    WORK_MISSIONS("Misi Kerja")
 }
 
 data class LoyaltyProfile(
@@ -158,6 +160,8 @@ data class CharacterPhoneData(
         PhoneAppId.GROUP_CHAT, PhoneAppId.MM_CHAT, PhoneAppId.IF_LINE -> 2
         PhoneAppId.INSTAGRAM, PhoneAppId.SOCIAL, PhoneAppId.MAILBOX -> 3
         PhoneAppId.CONFESSIONS_100, PhoneAppId.HEART_TO_HEART, PhoneAppId.PRIVATE_ALBUM -> 1
+        PhoneAppId.ECONOMY_BANK -> 1
+        PhoneAppId.WORK_MISSIONS -> 1
         PhoneAppId.CONTACTS -> contacts.count { it.isSuspicious }.takeIf { it > 0 } ?: 1
         else -> 0
     }
@@ -224,7 +228,8 @@ object CharacterPhoneGenerator {
 
     fun computeLoyaltyProfile(
         character: CharacterEntity,
-        messages: List<ChatMessageEntity>
+        messages: List<ChatMessageEntity>,
+        economyLoyaltyDelta: Int = 0
     ): LoyaltyProfile {
         val promptLower = character.systemPrompt.lowercase()
 
@@ -273,7 +278,8 @@ object CharacterPhoneGenerator {
 
         if (isAbsolutelyLoyal) {
             val baseLocked = (97 + (character.level / 5)).coerceIn(95, 100)
-            val lockedPercent = (baseLocked - (immediateConflictHits.coerceAtMost(2))).coerceIn(95, 100)
+            val giftAdjustment = (economyLoyaltyDelta / 4).coerceIn(-5, 3)
+            val lockedPercent = (baseLocked - (immediateConflictHits.coerceAtMost(2)) + giftAdjustment).coerceIn(90, 100)
             return LoyaltyProfile(
                 percent = lockedPercent,
                 statusLabel = if (hasActiveConflict) {
@@ -310,7 +316,7 @@ object CharacterPhoneGenerator {
         val sentimentDelta =
             ((romanticHits * 3) + (immediateRomanticHits * 2)).coerceAtMost(26) -
                 ((conflictHits * 6) + (immediateConflictHits * 4)).coerceAtMost(50)
-        val percent = (baseline + levelBonus + sentimentDelta).coerceIn(10, 98)
+        val percent = (baseline + levelBonus + sentimentDelta + economyLoyaltyDelta).coerceIn(10, 99)
 
         val allowCheating = isTraitVulnerable || percent < 50
         val statusLabel = when {
@@ -334,9 +340,10 @@ object CharacterPhoneGenerator {
         character: CharacterEntity,
         messages: List<ChatMessageEntity>,
         unlockedCards: List<GachaCardEntity>,
-        poolCards: List<GachaPoolCardEntity>
+        poolCards: List<GachaPoolCardEntity>,
+        economyLoyaltyDelta: Int = 0
     ): CharacterPhoneData {
-        val profile = computeLoyaltyProfile(character, messages)
+        val profile = computeLoyaltyProfile(character, messages, economyLoyaltyDelta)
         val storedJson = character.phoneStateJson?.trim()
         if (!storedJson.isNullOrEmpty()) {
             parseAiPhoneJson(

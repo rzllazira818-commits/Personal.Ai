@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GachaPoolCardEntity::class,
         CharacterMemoryProfileEntity::class,
         CharacterMemoryItemEntity::class,
-        GiftCodeEntity::class
+        GiftCodeEntity::class,
+        CharacterPhoneEconomyEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -27,6 +28,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun gachaPoolCardDao(): GachaPoolCardDao
     abstract fun characterMemoryDao(): CharacterMemoryDao
     abstract fun giftCodeDao(): GiftCodeDao
+    abstract fun characterPhoneEconomyDao(): CharacterPhoneEconomyDao
 
     companion object {
         @Volatile
@@ -188,6 +190,40 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS character_phone_economies (
+                        characterId TEXT NOT NULL PRIMARY KEY,
+                        userWalletRp INTEGER NOT NULL DEFAULT 150000,
+                        characterWalletRp INTEGER NOT NULL DEFAULT 350000,
+                        jointWalletRp INTEGER NOT NULL DEFAULT 0,
+                        isMarried INTEGER NOT NULL DEFAULT 0,
+                        isJointWalletEnabled INTEGER NOT NULL DEFAULT 0,
+                        dowryCompleted INTEGER NOT NULL DEFAULT 0,
+                        dowryAmountRp INTEGER NOT NULL DEFAULT 0,
+                        loyaltyModifier INTEGER NOT NULL DEFAULT 0,
+                        characterJobTitle TEXT NOT NULL DEFAULT '',
+                        characterLastWorkAt INTEGER NOT NULL DEFAULT 0,
+                        characterLastActivityNote TEXT NOT NULL DEFAULT '',
+                        userCompletedJobsCount INTEGER NOT NULL DEFAULT 0,
+                        missionCooldownsJson TEXT NOT NULL DEFAULT '{}',
+                        inventoryJson TEXT NOT NULL DEFAULT '[]',
+                        loansJson TEXT NOT NULL DEFAULT '[]',
+                        ledgerJson TEXT NOT NULL DEFAULT '[]',
+                        lastReactionMessage TEXT NOT NULL DEFAULT '',
+                        updatedAt INTEGER NOT NULL DEFAULT 0,
+                        FOREIGN KEY(characterId) REFERENCES characters(id) ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_character_phone_economies_characterId ON character_phone_economies(characterId)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -203,7 +239,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .build()
                     .also { INSTANCE = it }

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -73,6 +74,7 @@ import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.Whatshot
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -281,11 +283,58 @@ fun CharacterPhoneScreen(
                     }
                 }
 
+                AnimatedVisibility(visible = uiState.economyNotice != null) {
+                    uiState.economyNotice?.let { notice ->
+                        val isErr = uiState.economyNoticeIsError
+                        Surface(
+                            color = if (isErr) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f)
+                            } else {
+                                Color(0xE6064E3B)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isErr) MaterialTheme.colorScheme.error else Color(0xFF34D399)
+                            ),
+                            modifier = Modifier
+                                .widthIn(max = 600.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .testTag("phone_economy_notice_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = notice,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isErr) MaterialTheme.colorScheme.onErrorContainer else Color.White,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = viewModel::dismissEconomyNotice,
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Tutup",
+                                        color = if (isErr) MaterialTheme.colorScheme.onErrorContainer else Color(0xFFA7F3D0)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 val activeApp = uiState.activeApp
                 if (activeApp != null) {
                     PhoneAppDetailContent(
                         appId = activeApp,
+                        character = character,
                         phoneData = phoneData,
+                        economyState = uiState.economyState,
                         selectedMessageIndex = uiState.selectedMessageIndex,
                         selectedPhotoPath = uiState.selectedPhotoPath,
                         onBack = {
@@ -293,8 +342,18 @@ fun CharacterPhoneScreen(
                                 onNavigateBack()
                             }
                         },
+                        onOpenApp = viewModel::openApp,
                         onSelectMessageThread = viewModel::openMessageThread,
                         onSelectPhoto = viewModel::openPhotoPreview,
+                        onCompleteWorkMission = viewModel::completeWorkMission,
+                        onTriggerCharacterWork = viewModel::triggerCharacterWork,
+                        onBuyShopItem = viewModel::buyShopItem,
+                        onGiveGiftItem = viewModel::giveGiftItem,
+                        onMarryWithDowry = viewModel::marryWithDowry,
+                        onRequestJointWallet = viewModel::requestJointWallet,
+                        onSharedTransfer = viewModel::executeSharedTransfer,
+                        onApplyBankLoan = viewModel::applyForBankLoan,
+                        onPayBankLoan = viewModel::payBankLoan,
                         modifier = Modifier
                             .widthIn(max = 640.dp)
                             .weight(1f)
@@ -312,6 +371,7 @@ fun CharacterPhoneScreen(
                         when (page) {
                             0 -> PhoneHomePageOne(
                                 phoneData = phoneData,
+                                economyState = uiState.economyState,
                                 isVoiceMemoPlaying = isVoiceMemoPlaying,
                                 onToggleVoiceMemo = {
                                     if (isVoiceMemoPlaying) {
@@ -517,17 +577,20 @@ private fun PhoneAppGridSection(
 @Composable
 private fun PhoneHomePageOne(
     phoneData: CharacterPhoneData,
+    economyState: CharacterPhoneEconomyState?,
     isVoiceMemoPlaying: Boolean,
     onToggleVoiceMemo: () -> Unit,
     onOpenApp: (PhoneAppId) -> Unit
 ) {
     val pageOneApps = remember {
         listOf(
+            PhoneAppTileSpec(PhoneAppId.ECONOMY_BANK, Icons.Rounded.AccountBalanceWallet, Color(0xFF34D399)),
+            PhoneAppTileSpec(PhoneAppId.WORK_MISSIONS, Icons.Rounded.Work, Color(0xFF38BDF8)),
+            PhoneAppTileSpec(PhoneAppId.SECOND_HAND, Icons.Rounded.Sell, Color(0xFFFACC15)),
             PhoneAppTileSpec(PhoneAppId.MUSIC, Icons.Rounded.MusicNote, Color(0xFFFB7185)),
             PhoneAppTileSpec(PhoneAppId.GROUP_CHAT, Icons.Rounded.Forum, Color(0xFFF472B6)),
             PhoneAppTileSpec(PhoneAppId.AFTER_HOURS, Icons.Rounded.Home, Color(0xFFFBBF24)),
             PhoneAppTileSpec(PhoneAppId.MEMORY_ROLL, Icons.Rounded.PhotoCamera, Color(0xFF38BDF8)),
-            PhoneAppTileSpec(PhoneAppId.SECOND_HAND, Icons.Rounded.Sell, Color(0xFFFACC15)),
             PhoneAppTileSpec(PhoneAppId.MM_CHAT, Icons.Rounded.AutoAwesome, Color(0xFFA78BFA)),
             PhoneAppTileSpec(PhoneAppId.CALENDAR, Icons.Rounded.CalendarMonth, Color(0xFF60A5FA)),
             PhoneAppTileSpec(PhoneAppId.MOOD_DIARY, Icons.Rounded.Mood, Color(0xFFF472B6)),
@@ -540,9 +603,7 @@ private fun PhoneHomePageOne(
             PhoneAppTileSpec(PhoneAppId.LIFE_SNAPSHOT, Icons.Rounded.CameraAlt, Color(0xFFFBBF24)),
             PhoneAppTileSpec(PhoneAppId.LOVE_RECEIPTS, Icons.Rounded.ReceiptLong, Color(0xFFC084FC)),
             PhoneAppTileSpec(PhoneAppId.DRAW_TOGETHER, Icons.Rounded.Palette, Color(0xFF34D399)),
-            PhoneAppTileSpec(PhoneAppId.FM, Icons.Rounded.Radio, Color(0xFFFB7185)),
-            PhoneAppTileSpec(PhoneAppId.MESSAGES, Icons.Rounded.ChatBubble, Color(0xFF38BDF8)),
-            PhoneAppTileSpec(PhoneAppId.PRIVATE_PHONE, Icons.Rounded.Call, Color(0xFF34D399))
+            PhoneAppTileSpec(PhoneAppId.MESSAGES, Icons.Rounded.ChatBubble, Color(0xFF38BDF8))
         )
     }
 
@@ -551,7 +612,7 @@ private fun PhoneHomePageOne(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Compact Playable Voice Memo Strip
         Surface(
@@ -611,6 +672,40 @@ private fun PhoneHomePageOne(
             }
         }
 
+        // Compact Per-Character Rupiah Wallet Strip
+        if (economyState != null) {
+            Surface(
+                onClick = { onOpenApp(PhoneAppId.ECONOMY_BANK) },
+                color = Color(0x99064E3B),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Color(0x5534D399)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("phone_wallet_summary_strip")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Kamu: ${CharacterPhoneEconomyEngine.formatRupiah(economyState.userWalletRp)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFA7F3D0)
+                    )
+                    Text(
+                        text = "${phoneData.characterName}: ${CharacterPhoneEconomyEngine.formatRupiah(economyState.characterWalletRp)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFFBCFE8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
         PhoneAppGridSection(
             apps = pageOneApps,
             phoneData = phoneData,
@@ -645,7 +740,8 @@ private fun PhoneHomePageTwo(
             PhoneAppTileSpec(PhoneAppId.DAYS_MATTER, Icons.Rounded.Today, Color(0xFFE2E8F0)),
             PhoneAppTileSpec(PhoneAppId.SCREEN_ACTIVITY, Icons.Rounded.QueryStats, Color(0xFFC084FC)),
             PhoneAppTileSpec(PhoneAppId.MAILBOX, Icons.Rounded.Email, Color(0xFF38BDF8)),
-            PhoneAppTileSpec(PhoneAppId.VIRTUAL_MAP, Icons.Rounded.Map, Color(0xFF4ADE80))
+            PhoneAppTileSpec(PhoneAppId.VIRTUAL_MAP, Icons.Rounded.Map, Color(0xFF4ADE80)),
+            PhoneAppTileSpec(PhoneAppId.FM, Icons.Rounded.Radio, Color(0xFFFB7185))
         )
     }
 

@@ -268,6 +268,40 @@ data class GiftCodeEntity(
     val claimedCount: Int = 0
 )
 
+@Entity(
+    tableName = "character_phone_economies",
+    foreignKeys = [
+        ForeignKey(
+            entity = CharacterEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["characterId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index(value = ["characterId"])]
+)
+data class CharacterPhoneEconomyEntity(
+    @PrimaryKey val characterId: String,
+    val userWalletRp: Long = 150_000L,
+    val characterWalletRp: Long = 350_000L,
+    val jointWalletRp: Long = 0L,
+    val isMarried: Boolean = false,
+    val isJointWalletEnabled: Boolean = false,
+    val dowryCompleted: Boolean = false,
+    val dowryAmountRp: Long = 0L,
+    val loyaltyModifier: Int = 0,
+    val characterJobTitle: String = "",
+    val characterLastWorkAt: Long = 0L,
+    val characterLastActivityNote: String = "",
+    val userCompletedJobsCount: Int = 0,
+    val missionCooldownsJson: String = "{}",
+    val inventoryJson: String = "[]",
+    val loansJson: String = "[]",
+    val ledgerJson: String = "[]",
+    val lastReactionMessage: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 enum class AffinityTier(
     val displayName: String,
     val levelRange: IntRange,

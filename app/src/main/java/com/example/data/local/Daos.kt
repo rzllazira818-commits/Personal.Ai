@@ -176,3 +176,18 @@ interface GiftCodeDao {
     )
     suspend fun recordClaim(code: String, redeemedAt: Long)
 }
+
+@Dao
+interface CharacterPhoneEconomyDao {
+    @Query("SELECT * FROM character_phone_economies WHERE characterId = :characterId LIMIT 1")
+    fun observeEconomy(characterId: String): Flow<CharacterPhoneEconomyEntity?>
+
+    @Query("SELECT * FROM character_phone_economies WHERE characterId = :characterId LIMIT 1")
+    suspend fun getEconomyOnce(characterId: String): CharacterPhoneEconomyEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEconomy(economy: CharacterPhoneEconomyEntity)
+
+    @Query("DELETE FROM character_phone_economies WHERE characterId = :characterId")
+    suspend fun deleteEconomy(characterId: String)
+}
