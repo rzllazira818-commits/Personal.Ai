@@ -1995,6 +1995,10 @@ class PersonaRepository(
                 VoicePreset.CERIA -> "*Tersenyum nakal sambil menarik ujung bajumu mendekat agar tak ada jarak di antara kita*"
                 VoicePreset.DINGIN -> "*Menatap bibirmu sejenak dengan sorot tajam yang perlahan melunak penuh ketegangan*"
                 VoicePreset.SERAK_SENSUAL -> "*Mencondongkan tubuh sangat dekat sampai hembusan napas terasa hangat di lehermu*"
+                VoicePreset.COWOK_KARMIS -> "*Menatapmu lekat dengan senyum tipis berwibawa lalu merangkul pinggangmu mendekat*"
+                VoicePreset.COWOK_CERIA -> "*Tertawa pelan sambil merangkul bahumu santai dan menarikmu merapat*"
+                VoicePreset.COWOK_DINGIN -> "*Menatapmu intens dengan sebelah alis terangkat sebelum menarikmu ke dalam pelukan hangatnya*"
+                VoicePreset.COWOK_DEWASA -> "*Menyentuh pipimu lembut dengan tangan hangatnya sambil menatap matamu penuh ketulusan*"
             }
             val intimateDialogue = if (isAutoProactive) {
                 when {
@@ -2028,6 +2032,10 @@ class PersonaRepository(
             VoicePreset.CERIA -> "*Melambaikan tangan kecil dengan ekspresi ceria dan bersemangat*"
             VoicePreset.DINGIN -> "*Menoleh sekilas dengan tenang sebelum berbicara santai*"
             VoicePreset.SERAK_SENSUAL -> "*Tersenyum tipis dengan pembawaan santai dan ramah*"
+            VoicePreset.COWOK_KARMIS -> "*Tersenyum ramah dengan pembawaan tenang dan berwibawa*"
+            VoicePreset.COWOK_CERIA -> "*Tertawa santai sambil melambaikan tangan dengan antusias*"
+            VoicePreset.COWOK_DINGIN -> "*Melipat tangan di dada sambil tersenyum tipis penuh percaya diri*"
+            VoicePreset.COWOK_DEWASA -> "*Mengangguk tenang dengan senyuman hangat dan menenangkan*"
         }
 
         val dialogue = if (isAutoProactive) {

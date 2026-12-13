@@ -5,46 +5,91 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+enum class CharacterGender(val label: String) {
+    FEMALE("Perempuan (Cewek)"),
+    MALE("Laki-laki (Cowok)");
+
+    companion object {
+        fun fromStored(value: String?): CharacterGender {
+            return entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: FEMALE
+        }
+    }
+}
+
 enum class VoicePreset(
     val label: String,
+    val gender: CharacterGender,
     val defaultPitch: Float,
     val defaultSpeed: Float,
     val promptDirective: String
 ) {
     MANJA_LEMBUT(
         label = "Manja Lembut",
+        gender = CharacterGender.FEMALE,
         defaultPitch = 1.18f,
         defaultSpeed = 0.92f,
         promptDirective = "Gaya bicara lembut, manja, hangat, dan penuh perhatian."
     ),
     DEWASA_KEIBUAN(
         label = "Dewasa Keibuan",
+        gender = CharacterGender.FEMALE,
         defaultPitch = 0.95f,
         defaultSpeed = 0.90f,
         promptDirective = "Gaya bicara dewasa, keibuan, tenang, sabar, dan mengayomi."
     ),
     CERIA(
         label = "Ceria",
+        gender = CharacterGender.FEMALE,
         defaultPitch = 1.15f,
         defaultSpeed = 1.10f,
         promptDirective = "Gaya bicara ceria, antusias, ekspresif, dan penuh semangat."
     ),
     DINGIN(
         label = "Dingin",
+        gender = CharacterGender.FEMALE,
         defaultPitch = 0.88f,
         defaultSpeed = 0.96f,
         promptDirective = "Gaya bicara tenang, dingin, elegan, singkat, dan misterius."
     ),
     SERAK_SENSUAL(
         label = "Serak Sensual",
+        gender = CharacterGender.FEMALE,
         defaultPitch = 0.80f,
         defaultSpeed = 0.85f,
         promptDirective = "Gaya bicara rendah, pelan, intim, memikat, dan berbisik halus."
+    ),
+    COWOK_KARMIS(
+        label = "Cowok Karismatik",
+        gender = CharacterGender.MALE,
+        defaultPitch = 0.72f,
+        defaultSpeed = 0.94f,
+        promptDirective = "Gaya bicara pria karismatik, tegas, tenang, berwibawa, dan ramah."
+    ),
+    COWOK_CERIA(
+        label = "Cowok Ceria & Asik",
+        gender = CharacterGender.MALE,
+        defaultPitch = 0.85f,
+        defaultSpeed = 1.05f,
+        promptDirective = "Gaya bicara pria ceria, humoris, santai, seru, dan penuh energi positif."
+    ),
+    COWOK_DINGIN(
+        label = "Cowok Tsundere / Cool",
+        gender = CharacterGender.MALE,
+        defaultPitch = 0.68f,
+        defaultSpeed = 0.92f,
+        promptDirective = "Gaya bicara pria cool, sedikit cuek di luar namun perhatian dan protektif di dalam."
+    ),
+    COWOK_DEWASA(
+        label = "Pria Dewasa / Gentle",
+        gender = CharacterGender.MALE,
+        defaultPitch = 0.65f,
+        defaultSpeed = 0.88f,
+        promptDirective = "Gaya bicara pria dewasa yang bijaksana, lembut, menenangkan, dan dapat diandalkan."
     );
 
     companion object {
         fun fromStored(value: String?): VoicePreset {
-            return entries.firstOrNull { it.name == value } ?: MANJA_LEMBUT
+            return entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: MANJA_LEMBUT
         }
     }
 }

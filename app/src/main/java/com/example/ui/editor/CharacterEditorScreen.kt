@@ -71,6 +71,8 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -851,16 +853,44 @@ private fun VoiceCustomizationCard(
             }
 
             Text(
-                text = "Pilih karakter suara dan intonasi TTS untuk dialog obrolan.",
+                text = "Pilih gender & karakter suara untuk dialog obrolan.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            var selectedGenderFilter by remember {
+                androidx.compose.runtime.mutableStateOf(selectedPreset.gender)
+            }
+            androidx.compose.runtime.LaunchedEffect(selectedPreset) {
+                selectedGenderFilter = selectedPreset.gender
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                com.example.data.local.CharacterGender.entries.forEach { gender ->
+                    val active = selectedGenderFilter == gender
+                    FilterChip(
+                        selected = active,
+                        onClick = { selectedGenderFilter = gender },
+                        label = { Text(gender.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("gender_filter_${gender.name.lowercase()}")
+                    )
+                }
+            }
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                VoicePreset.entries.forEach { preset ->
+                VoicePreset.entries.filter { it.gender == selectedGenderFilter }.forEach { preset ->
                     val selected = selectedPreset == preset
                     FilterChip(
                         selected = selected,
