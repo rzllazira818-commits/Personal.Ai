@@ -1386,10 +1386,16 @@ class PersonaRepository(
         return settingsDataStore.claimDailyExportMission()
     }
 
-    suspend fun createGiftCode(amount: Int, customCode: String? = null): Result<GiftCodeEntity> {
+    suspend fun createGiftCode(
+        amount: Int,
+        customCode: String? = null,
+        quota: Int = 1
+    ): Result<GiftCodeEntity> {
         if (amount <= 0) {
             return Result.failure(IllegalArgumentException("Nominal gift harus lebih dari 0 Diamond."))
         }
+        val targetQuota = quota.coerceIn(1, 1000)
+        val totalCost = amount * targetQuota
         val cleanCustom = customCode?.trim()?.uppercase(Locale.US)?.takeIf { it.isNotBlank() }
         if (cleanCustom != null) {
             if (cleanCustom.length < 3 || cleanCustom.length > 32 || !cleanCustom.matches(Regex("^[A-Z0-9_-]+$"))) {
@@ -1407,7 +1413,8 @@ class PersonaRepository(
                 baseUrl = settings.backendBaseUrl,
                 token = token,
                 amount = amount,
-                customCode = cleanCustom
+                customCode = cleanCustom,
+                quota = targetQuota
             )
             if (remoteRes.isSuccess) {
                 val resp = remoteRes.getOrThrow()
@@ -1419,7 +1426,9 @@ class PersonaRepository(
                     createdAt = System.currentTimeMillis(),
                     expiresAt = resp.expiresAt,
                     isRedeemed = false,
-                    redeemedAt = null
+                    redeemedAt = null,
+                    quota = resp.quota,
+                    claimedCount = 0
                 )
                 giftCodeDao.insertGiftCode(entity)
                 return Result.success(entity)
@@ -1434,8 +1443,8 @@ class PersonaRepository(
         }
 
         val spendRes = settingsDataStore.spendDiamonds(
-            amount = if (settings.isOwnerAccount || settings.isVipUnlocked) 0 else amount,
-            actionLabel = "Buat Kode Gift ${cleanCustom ?: "$amount Diamond"}"
+            amount = if (settings.isOwnerAccount || settings.isVipUnlocked) 0 else totalCost,
+            actionLabel = "Buat Kode Gift ${cleanCustom ?: "$amount Diamond"} ($targetQuota orang = $totalCost 💎)"
         )
         if (spendRes.isFailure) {
             return Result.failure(spendRes.exceptionOrNull()!!)
@@ -1462,7 +1471,9 @@ class PersonaRepository(
             createdAt = now,
             expiresAt = expiresAt,
             isRedeemed = false,
-            redeemedAt = null
+            redeemedAt = null,
+            quota = targetQuota,
+            claimedCount = 0
         )
         giftCodeDao.insertGiftCode(entity)
         return Result.success(entity)
@@ -1493,9 +1504,9 @@ class PersonaRepository(
 
         val localGift = giftCodeDao.getGiftCodeByCode(normalized)
         if (localGift != null) {
-            if (localGift.isRedeemed) {
+            if (localGift.claimedCount >= localGift.quota || localGift.isRedeemed) {
                 return Result.failure(
-                    IllegalStateException("Kode gift \"$normalized\" sudah pernah diklaim sebelumnya.")
+                    IllegalStateException("Kuota klaim untuk kode gift \"$normalized\" sudah habis.")
                 )
             }
             val now = System.currentTimeMillis()
@@ -1504,7 +1515,7 @@ class PersonaRepository(
                     IllegalStateException("Kode gift \"$normalized\" sudah kedaluwarsa dan tidak dapat digunakan lagi.")
                 )
             }
-            giftCodeDao.markGiftCodeRedeemed(localGift.code, now)
+            giftCodeDao.recordClaim(localGift.code, now)
             val newBalance = settingsDataStore.addDiamonds(localGift.amount)
             return Result.success(
                 DiamondEconomy.RedeemOutcome.DiamondsAdded(
@@ -1520,6 +1531,22 @@ class PersonaRepository(
         }
 
         return settingsDataStore.redeemDiamondCode(normalized)
+    }
+
+    suspend fun syncSupabaseBalance(): Result<Int> {
+        val settings = settingsDataStore.getSettingsOnce()
+        val accountId = settings.userAccountId
+        if (accountId.isBlank()) {
+            return Result.failure(IllegalStateException("ID akun VelvetChat belum tersedia."))
+        }
+        val result = velvetBackendApi.fetchSupabaseSaldo(userId = accountId)
+        return result.mapCatching { record ->
+            if (record != null) {
+                settingsDataStore.syncDiamondsFromSupabase(record.diamonds.coerceAtLeast(0))
+            } else {
+                settings.diamondBalance
+            }
+        }
     }
 
     suspend fun ensureDefaultMemoryProfiles(characterId: String) {

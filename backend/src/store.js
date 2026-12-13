@@ -686,15 +686,24 @@ export class FileDiamondStore {
       const now = Date.now();
       const gift = state.giftCodes[code];
       if (gift) {
-        if (gift.isRedeemed) {
-          return { ok: false, status: 409, code: 'GIFT_ALREADY_REDEEMED', error: `Kode gift "${code}" sudah pernah diklaim.` };
+        const claimedBy = Array.isArray(gift.claimedByAccountIds) ? gift.claimedByAccountIds : [];
+        if (claimedBy.includes(account.accountId)) {
+          return { ok: false, status: 409, code: 'GIFT_ALREADY_CLAIMED_BY_USER', error: `Kamu sudah pernah mengklaim kode gift "${code}" ini.` };
+        }
+        const quota = typeof gift.quota === 'number' && gift.quota > 0 ? gift.quota : 1;
+        if (claimedBy.length >= quota || gift.isRedeemed) {
+          return { ok: false, status: 409, code: 'GIFT_QUOTA_EXHAUSTED', error: `Kode gift "${code}" sudah habis kuota klaimnya.` };
         }
         if (now > gift.expiresAt) {
           return { ok: false, status: 410, code: 'GIFT_EXPIRED', error: `Kode gift "${code}" sudah kedaluwarsa.` };
         }
 
-        gift.isRedeemed = true;
-        gift.redeemedByAccountId = account.accountId;
+        claimedBy.push(account.accountId);
+        gift.claimedByAccountIds = claimedBy;
+        gift.isRedeemed = claimedBy.length >= quota;
+        if (!gift.redeemedByAccountId) {
+          gift.redeemedByAccountId = account.accountId;
+        }
         gift.redeemedAt = now;
 
         const nextBal = account.balance + gift.amount;
@@ -704,7 +713,7 @@ export class FileDiamondStore {
 
         appendHistory(account, {
           type: 'gift_redeem',
-          title: `Redeem Gift ${code}`,
+          title: `Redeem Gift ${code} (${gift.amount} 💎)`,
           amount: gift.amount,
           balanceAfter: account.balance,
           reference: code,
@@ -755,11 +764,18 @@ export class FileDiamondStore {
     });
   }
 
-  async createGiftForAccount({ accountKey, amount, customCode = null }) {
+  async createGiftForAccount({ accountKey, amount, quota = 1, customCode = null }) {
     assertSafeKey(accountKey, 'accountKey');
-    if (!Number.isInteger(amount) || amount <= 0) {
+    const parsedAmount = Math.trunc(Number(amount));
+    const parsedQuota = Math.trunc(Number(quota));
+    if (!Number.isInteger(parsedAmount) || parsedAmount <= 0) {
       return { ok: false, status: 400, code: 'INVALID_GIFT_AMOUNT', error: 'Nominal gift harus berupa angka Diamond positif.' };
     }
+    if (!Number.isInteger(parsedQuota) || parsedQuota <= 0 || parsedQuota > 1000) {
+      return { ok: false, status: 400, code: 'INVALID_GIFT_QUOTA', error: 'Kuota penerima harus antara 1 sampai 1000 orang.' };
+    }
+
+    const totalCost = parsedAmount * parsedQuota;
 
     return this._runExclusive(async () => {
       const state = await this._readState();
@@ -769,12 +785,12 @@ export class FileDiamondStore {
       }
 
       const isVip = Boolean(account.vipOwner || account.unlimitedDiamonds);
-      if (!isVip && account.balance < amount) {
+      if (!isVip && account.balance < totalCost) {
         return {
           ok: false,
           status: 402,
           code: 'INSUFFICIENT_DIAMONDS',
-          error: `Saldo Diamond tidak cukup (butuh ${amount} Diamond).`
+          error: `Saldo Diamond tidak cukup (butuh total ${totalCost} 💎 untuk ${parsedAmount} 💎 × ${parsedQuota} orang, saldo Anda ${account.balance} 💎).`
         };
       }
 
@@ -811,7 +827,7 @@ export class FileDiamondStore {
 
       const now = Date.now();
       if (!isVip) {
-        account.balance -= amount;
+        account.balance -= totalCost;
       } else {
         account.balance = Math.max(account.balance, OWNER_VIP_DIAMONDS);
       }
@@ -820,7 +836,9 @@ export class FileDiamondStore {
 
       const gift = {
         code,
-        amount,
+        amount: parsedAmount,
+        quota: parsedQuota,
+        claimedByAccountIds: [],
         createdByAccountId: account.accountId,
         createdAt: now,
         expiresAt: now + GIFT_EXPIRY_MILLIS,
@@ -832,8 +850,8 @@ export class FileDiamondStore {
 
       appendHistory(account, {
         type: 'gift_create',
-        title: `Buat Kode Gift ${code}`,
-        amount: isVip ? 0 : -amount,
+        title: `Buat Gift ${code} (${parsedAmount} 💎 × ${parsedQuota} orang)`,
+        amount: isVip ? 0 : -totalCost,
         balanceAfter: account.balance,
         reference: code,
         timestamp: now

@@ -23,6 +23,8 @@ data class DiamondShopUiState(
     val isOwnerAccount: Boolean = false,
     val isBackendSynced: Boolean = false,
     val isSyncingServer: Boolean = false,
+    val isSyncingSupabase: Boolean = false,
+    val selectedTopUpPackage: DiamondEconomy.TopUpPackage? = null,
     val dailyLoginClaimed: Boolean = false,
     val dailyChatCount: Int = 0,
     val dailyChatClaimed: Boolean = false,
@@ -35,6 +37,8 @@ data class DiamondShopUiState(
     val adultModePurchased: Boolean = false,
     val isVipUnlocked: Boolean = false,
     val selectedGiftNominal: Int = 25,
+    val customGiftAmountInput: String = "25",
+    val giftQuota: Int = 1,
     val customGiftCodeInput: String = "",
     val isCreatingGift: Boolean = false,
     val giftCodes: List<GiftCodeEntity> = emptyList(),
@@ -42,6 +46,9 @@ data class DiamondShopUiState(
     val serverHistory: List<ServerHistoryEntry> = emptyList()
 ) {
     val chatTarget: Int get() = DiamondEconomy.DAILY_CHAT_TARGET
+    val giftAmountPerPerson: Int get() = customGiftAmountInput.toIntOrNull()?.coerceAtLeast(1) ?: selectedGiftNominal
+    val totalGiftCost: Int get() = giftAmountPerPerson * giftQuota.coerceIn(1, 1000)
+    val canAffordGift: Boolean get() = isOwnerAccount || isVipUnlocked || diamondBalance >= totalGiftCost
 }
 
 class DiamondShopViewModel(
@@ -51,10 +58,16 @@ class DiamondShopViewModel(
     private val redeemInputFlow = MutableStateFlow("")
     private val isRedeemingFlow = MutableStateFlow(false)
     private val redeemFeedbackFlow = MutableStateFlow<Pair<String, Boolean>?>(null)
+
     private val selectedGiftNominalFlow = MutableStateFlow(25)
+    private val customGiftAmountInputFlow = MutableStateFlow("25")
+    private val giftQuotaInputFlow = MutableStateFlow(1)
     private val customGiftCodeInputFlow = MutableStateFlow("")
     private val isCreatingGiftFlow = MutableStateFlow(false)
+
     private val isSyncingServerFlow = MutableStateFlow(false)
+    private val isSyncingSupabaseFlow = MutableStateFlow(false)
+    private val selectedTopUpPackageFlow = MutableStateFlow<DiamondEconomy.TopUpPackage?>(null)
 
     private val _snackbarEvents = MutableSharedFlow<String>()
     val snackbarEvents = _snackbarEvents.asSharedFlow()
@@ -69,45 +82,76 @@ class DiamondShopViewModel(
         }
     }
 
+    private data class RedeemState(
+        val input: String,
+        val isRedeeming: Boolean,
+        val feedback: Pair<String, Boolean>?
+    )
+
+    private val redeemStateFlow = combine(
+        redeemInputFlow,
+        isRedeemingFlow,
+        redeemFeedbackFlow
+    ) { input, isRedeeming, feedback ->
+        RedeemState(input, isRedeeming, feedback)
+    }
+
     private val giftControlsFlow = combine(
         selectedGiftNominalFlow,
+        customGiftAmountInputFlow,
+        giftQuotaInputFlow,
         customGiftCodeInputFlow,
-        isCreatingGiftFlow,
-        repository.observeGiftCodes(),
-        isSyncingServerFlow
-    ) { nominal, customCode, creating, codes, syncing ->
-        arrayOf<Any>(nominal, customCode, creating, codes, syncing)
+        isCreatingGiftFlow
+    ) { nominal, amountInput, quota, customCode, creating ->
+        GiftParams(nominal, amountInput, quota, customCode, creating)
+    }
+
+    private data class SyncState(
+        val syncingServer: Boolean,
+        val syncingSupabase: Boolean,
+        val selectedTopUpPackage: DiamondEconomy.TopUpPackage?
+    )
+
+    private val syncStateFlow = combine(
+        isSyncingServerFlow,
+        isSyncingSupabaseFlow,
+        selectedTopUpPackageFlow
+    ) { syncingServer, syncingSupabase, topUpPackage ->
+        SyncState(syncingServer, syncingSupabase, topUpPackage)
     }
 
     val uiState: StateFlow<DiamondShopUiState> = combine(
         repository.settingsFlow,
-        redeemInputFlow,
-        isRedeemingFlow,
-        redeemFeedbackFlow,
-        giftControlsFlow
-    ) { settings, redeemInput, isRedeeming, feedback, giftArr ->
-        @Suppress("UNCHECKED_CAST")
+        redeemStateFlow,
+        giftControlsFlow,
+        repository.observeGiftCodes(),
+        syncStateFlow
+    ) { settings, redeem, giftParams, codes, syncState ->
         DiamondShopUiState(
             diamondBalance = settings.diamondBalance,
             userAccountId = settings.userAccountId,
             isOwnerAccount = settings.isOwnerAccount,
             isBackendSynced = settings.isBackendSynced,
-            isSyncingServer = giftArr[4] as Boolean,
+            isSyncingServer = syncState.syncingServer,
+            isSyncingSupabase = syncState.syncingSupabase,
+            selectedTopUpPackage = syncState.selectedTopUpPackage,
             dailyLoginClaimed = settings.dailyLoginClaimedToday,
             dailyChatCount = settings.dailyChatCountToday,
             dailyChatClaimed = settings.dailyChatClaimedToday,
             dailyExportDone = settings.dailyExportDoneToday,
             dailyExportClaimed = settings.dailyExportClaimedToday,
-            redeemInput = redeemInput,
-            isRedeeming = isRedeeming,
-            redeemMessage = feedback?.first,
-            isRedeemSuccess = feedback?.second ?: false,
+            redeemInput = redeem.input,
+            isRedeeming = redeem.isRedeeming,
+            redeemMessage = redeem.feedback?.first,
+            isRedeemSuccess = redeem.feedback?.second ?: false,
             adultModePurchased = settings.adultModePurchased,
             isVipUnlocked = settings.isVipUnlocked,
-            selectedGiftNominal = giftArr[0] as Int,
-            customGiftCodeInput = giftArr[1] as String,
-            isCreatingGift = giftArr[2] as Boolean,
-            giftCodes = giftArr[3] as List<GiftCodeEntity>,
+            selectedGiftNominal = giftParams.nominal,
+            customGiftAmountInput = giftParams.amountInput,
+            giftQuota = giftParams.quota,
+            customGiftCodeInput = giftParams.customCode,
+            isCreatingGift = giftParams.creating,
+            giftCodes = codes,
             ownedServerItems = settings.ownedServerItems,
             serverHistory = settings.serverHistory
         )
@@ -134,15 +178,56 @@ class DiamondShopViewModel(
         }
     }
 
+    fun syncSupabaseBalance() {
+        if (isSyncingSupabaseFlow.value) return
+        isSyncingSupabaseFlow.value = true
+        viewModelScope.launch {
+            val res = repository.syncSupabaseBalance()
+            isSyncingSupabaseFlow.value = false
+            res.fold(
+                onSuccess = { newBalance ->
+                    _snackbarEvents.emit("Saldo Supabase berhasil disinkronkan: ${DiamondEconomy.formatDiamonds(newBalance)} 💎")
+                },
+                onFailure = { err ->
+                    _snackbarEvents.emit(err.message ?: "Gagal membaca saldo Supabase.")
+                }
+            )
+        }
+    }
+
+    fun openTopUpDialog(pack: DiamondEconomy.TopUpPackage) {
+        selectedTopUpPackageFlow.value = pack
+    }
+
+    fun dismissTopUpDialog() {
+        selectedTopUpPackageFlow.value = null
+    }
+
     fun onRedeemInputChange(value: String) {
         redeemInputFlow.value = value
         redeemFeedbackFlow.value = null
     }
 
     fun selectGiftNominal(amount: Int) {
-        if (amount in DiamondEconomy.GIFT_NOMINAL_OPTIONS) {
-            selectedGiftNominalFlow.value = amount
-        }
+        selectedGiftNominalFlow.value = amount
+        customGiftAmountInputFlow.value = amount.toString()
+    }
+
+    fun onCustomGiftAmountChange(value: String) {
+        val filtered = value.filter { it.isDigit() }.take(6)
+        customGiftAmountInputFlow.value = filtered
+        val parsed = filtered.toIntOrNull() ?: 0
+        selectedGiftNominalFlow.value = if (parsed in DiamondEconomy.GIFT_NOMINAL_OPTIONS) parsed else 0
+    }
+
+    fun onGiftQuotaChange(quota: Int) {
+        giftQuotaInputFlow.value = quota.coerceIn(1, 1000)
+    }
+
+    fun onGiftQuotaInputChange(value: String) {
+        val filtered = value.filter { it.isDigit() }.take(4)
+        val parsed = filtered.toIntOrNull() ?: 1
+        giftQuotaInputFlow.value = parsed.coerceIn(1, 1000)
     }
 
     fun onCustomGiftCodeChange(value: String) {
@@ -152,16 +237,26 @@ class DiamondShopViewModel(
 
     fun createGiftCode() {
         if (isCreatingGiftFlow.value) return
-        val amount = selectedGiftNominalFlow.value
+        val amount = customGiftAmountInputFlow.value.toIntOrNull()?.coerceAtLeast(1)
+            ?: selectedGiftNominalFlow.value.coerceAtLeast(1)
+        val quota = giftQuotaInputFlow.value.coerceIn(1, 1000)
         val custom = customGiftCodeInputFlow.value.trim()
+        val totalCost = amount * quota
+
         viewModelScope.launch {
             isCreatingGiftFlow.value = true
-            val result = repository.createGiftCode(amount, custom.takeIf { it.isNotBlank() })
+            val result = repository.createGiftCode(
+                amount = amount,
+                customCode = custom.takeIf { it.isNotBlank() },
+                quota = quota
+            )
             isCreatingGiftFlow.value = false
             result.fold(
                 onSuccess = { gift ->
                     customGiftCodeInputFlow.value = ""
-                    _snackbarEvents.emit("Kode Gift ${gift.code} (+${gift.amount} 💎) berhasil dibuat!")
+                    _snackbarEvents.emit(
+                        "Kode Gift ${gift.code} berhasil dibuat! (${gift.amount} 💎 × ${gift.quota} orang = $totalCost 💎)"
+                    )
                 },
                 onFailure = { err ->
                     _snackbarEvents.emit(err.message ?: "Gagal membuat kode gift.")
@@ -178,7 +273,7 @@ class DiamondShopViewModel(
 
     fun notifyCopiedAccountId(accountId: String) {
         viewModelScope.launch {
-            _snackbarEvents.emit("ID Akun $accountId disalin untuk catatan dukungan Trakteer.")
+            _snackbarEvents.emit("ID Akun $accountId disalin untuk pesan dukungan Trakteer.")
         }
     }
 
@@ -247,6 +342,14 @@ class DiamondShopViewModel(
             )
         }
     }
+
+    private data class GiftParams(
+        val nominal: Int,
+        val amountInput: String,
+        val quota: Int,
+        val customCode: String,
+        val creating: Boolean
+    )
 
     class Factory(private val repository: PersonaRepository) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")

@@ -167,4 +167,9 @@ interface GiftCodeDao {
 
     @Query("UPDATE gift_codes SET isRedeemed = 1, redeemedAt = :redeemedAt WHERE code = :code")
     suspend fun markGiftCodeRedeemed(code: String, redeemedAt: Long)
+
+    @Query(
+        "UPDATE gift_codes SET claimedCount = claimedCount + 1, isRedeemed = CASE WHEN (claimedCount + 1) >= quota THEN 1 ELSE 0 END, redeemedAt = :redeemedAt WHERE code = :code"
+    )
+    suspend fun recordClaim(code: String, redeemedAt: Long)
 }

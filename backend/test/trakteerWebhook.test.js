@@ -123,7 +123,7 @@ test('password register/login and server state preserve Diamond balance, history
       quantity: 3
     });
     assert.equal(webhookRes.status, 200);
-    assert.equal(webhookRes.json.balance, 480);
+    assert.equal(webhookRes.json.balance, 540);
 
     // 4. Spend 120 Diamonds to unlock adult_mode_30d item
     const spendRes = await postJson(
@@ -133,7 +133,7 @@ test('password register/login and server state preserve Diamond balance, history
       { Authorization: `Bearer ${token}` }
     );
     assert.equal(spendRes.status, 200);
-    assert.equal(spendRes.json.balance, 360);
+    assert.equal(spendRes.json.balance, 420);
     assert.ok(spendRes.json.account.ownedItems.includes('adult_mode_30d'));
     assert.equal(spendRes.json.account.adultModePurchased, true);
 
@@ -144,7 +144,7 @@ test('password register/login and server state preserve Diamond balance, history
     });
     assert.equal(loginRes.status, 200);
     assert.equal(loginRes.json.account.accountId, accountId);
-    assert.equal(loginRes.json.account.balance, 360);
+    assert.equal(loginRes.json.account.balance, 420);
     assert.ok(loginRes.json.account.ownedItems.includes('adult_mode_30d'));
     assert.equal(loginRes.json.account.history.length, 3);
 
@@ -201,9 +201,9 @@ test('credits exact Diamond amounts for 1, 3, 9, and 15 Cendol packages', async 
   try {
     const cases = [
       { tx: 'trx-cendol-1', quantity: 1, expectedDiamonds: 80, account: 'VC-104829', expectedBalance: 80 },
-      { tx: 'trx-cendol-3', quantity: 3, expectedDiamonds: 240, account: 'VC-104829', expectedBalance: 320 },
-      { tx: 'trx-cendol-9', quantity: 9, expectedDiamonds: 820, account: 'VC-104829', expectedBalance: 1140 },
-      { tx: 'trx-cendol-15', quantity: 15, expectedDiamonds: 1500, account: 'VC-998877', expectedBalance: 1500 }
+      { tx: 'trx-cendol-3', quantity: 3, expectedDiamonds: 300, account: 'VC-104829', expectedBalance: 380 },
+      { tx: 'trx-cendol-9', quantity: 9, expectedDiamonds: 900, account: 'VC-104829', expectedBalance: 1280 },
+      { tx: 'trx-cendol-15', quantity: 15, expectedDiamonds: 1600, account: 'VC-998877', expectedBalance: 1600 }
     ];
 
     for (const item of cases) {
@@ -229,8 +229,8 @@ test('credits exact Diamond amounts for 1, 3, 9, and 15 Cendol packages', async 
     }
 
     const reloadedStore = new FileDiamondStore({ baseDir: ctx.tempDir });
-    assert.equal(await reloadedStore.getAccountBalance('VC-104829'), 1140);
-    assert.equal(await reloadedStore.getAccountBalance('VC-998877'), 1500);
+    assert.equal(await reloadedStore.getAccountBalance('VC-104829'), 1280);
+    assert.equal(await reloadedStore.getAccountBalance('VC-998877'), 1600);
   } finally {
     await ctx.close();
   }
@@ -264,10 +264,10 @@ test('handles duplicate and concurrent identical transaction_id idempotently wit
 
     assert.equal(creditedResponses.length, 1);
     assert.equal(duplicateResponses.length, 2);
-    assert.equal(creditedResponses[0].json.diamondsAdded, 820);
+    assert.equal(creditedResponses[0].json.diamondsAdded, 900);
     assert.equal(duplicateResponses[0].json.diamondsAdded, 0);
     assert.equal(duplicateResponses[0].json.alreadyProcessed, true);
-    assert.equal(await ctx.store.getAccountBalance('VC-554433'), 820);
+    assert.equal(await ctx.store.getAccountBalance('VC-554433'), 900);
   } finally {
     await ctx.close();
   }
@@ -364,6 +364,84 @@ test('create custom gift code and redeem it on another account', async () => {
     await ctx.close();
   }
 });
+
+test('multi-recipient gift code with custom amount and quota', async () => {
+  const ctx = await withTestServer();
+  try {
+    const regAlice = await postJson(ctx.baseUrl, '/api/auth/register', {
+      username: 'alice_multi',
+      password: 'password123'
+    });
+    const aliceToken = regAlice.json.token;
+
+    await postJson(
+      ctx.baseUrl,
+      '/api/internal/admin/diamonds/grant',
+      { username: 'alice_multi', amount: 200 },
+      { 'X-Admin-Secret': TEST_ADMIN_SECRET }
+    );
+
+    // Alice creates code 'RAME-RAME' with 20 diamonds per person and quota of 2 people (total cost = 40)
+    const createRes = await postJson(
+      ctx.baseUrl,
+      '/api/account/gift',
+      { amount: 20, quota: 2, code: 'RAME-RAME' },
+      { Authorization: `Bearer ${aliceToken}` }
+    );
+    assert.equal(createRes.status, 200);
+    assert.equal(createRes.json.gift.amount, 20);
+    assert.equal(createRes.json.gift.quota, 2);
+
+    // Register Bob & Charlie
+    const regBob = await postJson(ctx.baseUrl, '/api/auth/register', { username: 'bob_user', password: 'password123' });
+    const bobToken = regBob.json.token;
+    const regCharlie = await postJson(ctx.baseUrl, '/api/auth/register', { username: 'charlie_user', password: 'password123' });
+    const charlieToken = regCharlie.json.token;
+
+    // Bob redeems successfully
+    const bobRedeem = await postJson(
+      ctx.baseUrl,
+      '/api/account/redeem',
+      { code: 'RAME-RAME' },
+      { Authorization: `Bearer ${bobToken}` }
+    );
+    assert.equal(bobRedeem.status, 200);
+    assert.equal(bobRedeem.json.reward, 20);
+
+    // Charlie redeems successfully
+    const charlieRedeem = await postJson(
+      ctx.baseUrl,
+      '/api/account/redeem',
+      { code: 'RAME-RAME' },
+      { Authorization: `Bearer ${charlieToken}` }
+    );
+    assert.equal(charlieRedeem.status, 200);
+    assert.equal(charlieRedeem.json.reward, 20);
+
+    // Bob trying to redeem again fails with ALREADY_CLAIMED_BY_USER
+    const bobRepeatRedeem = await postJson(
+      ctx.baseUrl,
+      '/api/account/redeem',
+      { code: 'RAME-RAME' },
+      { Authorization: `Bearer ${bobToken}` }
+    );
+    assert.equal(bobRepeatRedeem.status, 409);
+
+    // Third user (David) fails with quota exhausted
+    const regDavid = await postJson(ctx.baseUrl, '/api/auth/register', { username: 'david_user', password: 'password123' });
+    const davidToken = regDavid.json.token;
+    const davidRedeem = await postJson(
+      ctx.baseUrl,
+      '/api/account/redeem',
+      { code: 'RAME-RAME' },
+      { Authorization: `Bearer ${davidToken}` }
+    );
+    assert.equal(davidRedeem.status, 409);
+  } finally {
+    await ctx.close();
+  }
+});
+
 
 test('creator profile search, subscribe, and direct diamond gift transfer with recipient validation', async () => {
   const ctx = await withTestServer();

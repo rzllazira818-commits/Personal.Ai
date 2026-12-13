@@ -56,6 +56,9 @@ object DiamondEconomy {
 
     const val GOOGLE_AI_STUDIO_KEY_URL = "https://aistudio.google.com/app/apikey"
     const val EXTERNAL_TOPUP_URL = "https://trakteer.id/lazira11/gift"
+    const val SUPABASE_URL = "https://xnsohvlefwysrmvjfruf.supabase.co"
+    const val SUPABASE_ANON_KEY = "sb_publishable_YXjIpOWEF0BoZ4eD2ogh_Q_SVOxIY5M"
+    const val SUPABASE_WEBHOOK_URL = "https://xnsohvlefwysrmvjfruf.supabase.co/functions/v1/trakteer-webhook"
 
     const val ACTIVE_REDEEM_PERIOD = "2026-W50"
     const val ACTIVE_PERIOD_REF_DATE = "2026-12-11"
@@ -79,24 +82,24 @@ object DiamondEconomy {
             id = "pack_1",
             priceLabel = "Rp 15.000",
             cendolCount = 3,
-            diamonds = 240,
-            title = "240 Diamond",
+            diamonds = 300,
+            title = "300 Diamond",
             badge = "Hemat"
         ),
         TopUpPackage(
             id = "pack_3",
             priceLabel = "Rp 45.000",
             cendolCount = 9,
-            diamonds = 820,
-            title = "820 Diamond",
+            diamonds = 900,
+            title = "900 Diamond",
             badge = "Populer"
         ),
         TopUpPackage(
             id = "pack_5",
             priceLabel = "Rp 75.000",
             cendolCount = 15,
-            diamonds = 1500,
-            title = "1.500 Diamond",
+            diamonds = 1600,
+            title = "1.600 Diamond",
             badge = "Terbaik"
         )
     )
@@ -876,6 +879,21 @@ class SettingsDataStore(private val context: Context) {
         context.settingsDataStore.edit { prefs ->
             val current = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
             updated = current + amount
+            prefs[keyDiamondBalance] = updated
+            syncOwnerPrefsIfMatched(prefs)
+            if (isOwnerPrefs(prefs)) {
+                updated = maxOf(updated, DiamondEconomy.OWNER_DEVELOPER_DIAMONDS)
+            }
+        }
+        return updated
+    }
+
+    suspend fun syncDiamondsFromSupabase(supabaseBalance: Int): Int {
+        if (supabaseBalance < 0) return getSettingsOnce().diamondBalance
+        var updated = 0
+        context.settingsDataStore.edit { prefs ->
+            val current = (prefs[keyDiamondBalance] ?: 0).coerceAtLeast(0)
+            updated = maxOf(current, supabaseBalance)
             prefs[keyDiamondBalance] = updated
             syncOwnerPrefsIfMatched(prefs)
             if (isOwnerPrefs(prefs)) {

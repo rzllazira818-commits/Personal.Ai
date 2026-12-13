@@ -11,9 +11,9 @@ import {
 
 export const CENDOL_PACKAGE_MAP = Object.freeze({
   1: 80,
-  3: 240,
-  9: 820,
-  15: 1500
+  3: 300,
+  9: 900,
+  15: 1600
 });
 
 export const CENDOL_PRICE_IDR_MAP = Object.freeze({
@@ -436,10 +436,12 @@ export function createAppHandler({
 
       if (urlPath === '/api/account/gift') {
         const amount = Number(rawBody.amount);
+        const quota = rawBody.quota !== undefined ? Number(rawBody.quota) : 1;
         const customCode = typeof rawBody.code === 'string' ? rawBody.code : (typeof rawBody.customCode === 'string' ? rawBody.customCode : null);
         const resGift = await store.createGiftForAccount({
           accountKey: session.sub,
           amount,
+          quota,
           customCode
         });
         if (!resGift.ok) {

@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CharacterMemoryItemEntity::class,
         GiftCodeEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -165,10 +165,19 @@ abstract class AppDatabase : RoomDatabase() {
                         createdAt INTEGER NOT NULL,
                         expiresAt INTEGER NOT NULL,
                         isRedeemed INTEGER NOT NULL DEFAULT 0,
-                        redeemedAt INTEGER
+                        redeemedAt INTEGER,
+                        quota INTEGER NOT NULL DEFAULT 1,
+                        claimedCount INTEGER NOT NULL DEFAULT 0
                     )
                     """.trimIndent()
                 )
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE gift_codes ADD COLUMN quota INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE gift_codes ADD COLUMN claimedCount INTEGER NOT NULL DEFAULT 0")
             }
         }
 
@@ -185,7 +194,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build()
                     .also { INSTANCE = it }

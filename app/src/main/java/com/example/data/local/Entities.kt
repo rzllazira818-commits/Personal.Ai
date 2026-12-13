@@ -216,7 +216,9 @@ data class GiftCodeEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val expiresAt: Long,
     val isRedeemed: Boolean = false,
-    val redeemedAt: Long? = null
+    val redeemedAt: Long? = null,
+    val quota: Int = 1,
+    val claimedCount: Int = 0
 )
 
 enum class AffinityTier(

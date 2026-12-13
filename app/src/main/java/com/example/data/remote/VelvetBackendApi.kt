@@ -65,6 +65,8 @@ data class ServerGiftResponse(
     val code: String,
     val amount: Int,
     val expiresAt: Long,
+    val quota: Int = 1,
+    val totalCost: Int = amount,
     val account: ServerAccountSnapshot
 )
 
@@ -130,6 +132,12 @@ data class ServerTransferResponse(
 data class ServerSubscribeResponse(
     val isSubscribed: Boolean,
     val subscribersCount: Int
+)
+
+data class SupabaseSaldoResult(
+    val userId: String,
+    val diamonds: Int,
+    val updatedAt: String?
 )
 
 class BackendApiException(
@@ -237,10 +245,13 @@ class VelvetBackendApi(
         baseUrl: String,
         token: String,
         amount: Int,
-        customCode: String? = null
+        customCode: String? = null,
+        quota: Int = 1
     ): Result<ServerGiftResponse> = withContext(Dispatchers.IO) {
+        val boundedQuota = quota.coerceIn(1, 1000)
         val body = JSONObject().apply {
             put("amount", amount)
+            put("quota", boundedQuota)
             if (!customCode.isNullOrBlank()) {
                 put("code", customCode.trim().uppercase())
             }
@@ -250,12 +261,55 @@ class VelvetBackendApi(
                 ?: throw IllegalStateException("Data kode gift dari server tidak lengkap.")
             val accountJson = json.optJSONObject("account")
                 ?: throw IllegalStateException("Data akun dari server tidak lengkap.")
+            val giftQuota = giftJson.optInt("quota", boundedQuota)
+            val giftAmount = giftJson.optInt("amount", amount)
+            val giftTotalCost = giftJson.optInt("totalCost", giftAmount * giftQuota)
             ServerGiftResponse(
                 code = giftJson.optString("code"),
-                amount = giftJson.optInt("amount", amount),
+                amount = giftAmount,
                 expiresAt = giftJson.optLong("expiresAt", System.currentTimeMillis()),
+                quota = giftQuota,
+                totalCost = giftTotalCost,
                 account = parseAccount(accountJson)
             )
+        }
+    }
+
+    suspend fun fetchSupabaseSaldo(
+        userId: String,
+        supabaseUrl: String = "https://xnsohvlefwysrmvjfruf.supabase.co",
+        anonKey: String = "sb_publishable_YXjIpOWEF0BoZ4eD2ogh_Q_SVOxIY5M"
+    ): Result<SupabaseSaldoResult?> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = supabaseUrl.trim().trimEnd('/')
+            val encodedUserId = Uri.encode(userId.trim())
+            val targetUrl = "$cleanUrl/rest/v1/saldo_pengguna?user_id=eq.$encodedUserId&select=*"
+            val request = Request.Builder()
+                .url(targetUrl)
+                .header("apikey", anonKey)
+                .header("Authorization", "Bearer $anonKey")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+
+            client.newCall(request).execute().use { resp ->
+                val bodyStr = resp.body?.string().orEmpty().trim()
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Supabase error (HTTP ${resp.code}): $bodyStr")
+                }
+                val arr = JSONArray(bodyStr)
+                if (arr.length() == 0) {
+                    null
+                } else {
+                    val obj = arr.getJSONObject(0)
+                    val rawDiamonds = if (obj.has("diamonds")) obj.optInt("diamonds", 0) else obj.optInt("berlian", 0)
+                    SupabaseSaldoResult(
+                        userId = obj.optString("user_id", userId),
+                        diamonds = rawDiamonds,
+                        updatedAt = obj.optString("updated_at").takeIf { it.isNotBlank() }
+                    )
+                }
+            }
         }
     }
 
