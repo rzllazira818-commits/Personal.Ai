@@ -45,9 +45,32 @@ object ChatTextFormatter {
         }
     }
 
+    private val emojiAndSymbolPattern = Regex(
+        "[\\x{1F300}-\\x{1FAFF}\\x{2600}-\\x{27BF}\\x{FE00}-\\x{FE0F}\\x{200D}\\x{20E3}]+"
+    )
+
     fun extractDialogueOnlyForVoice(rawText: String): String {
-        return actionPattern
-            .replace(rawText, " ")
+        val withoutActions = actionPattern.replace(rawText, " ")
+        val withoutEmojis = emojiAndSymbolPattern.replace(withoutActions, " ")
+        val cleanedBuilder = StringBuilder(withoutEmojis.length)
+        var i = 0
+        while (i < withoutEmojis.length) {
+            val codePoint = withoutEmojis.codePointAt(i)
+            val charCount = Character.charCount(codePoint)
+            val type = Character.getType(codePoint)
+            val isSymbolEmoji = type == Character.OTHER_SYMBOL.toInt() ||
+                type == Character.SURROGATE.toInt() ||
+                type == Character.NON_SPACING_MARK.toInt() ||
+                codePoint == 0xFE0F ||
+                codePoint == 0x200D
+            if (!isSymbolEmoji) {
+                cleanedBuilder.appendCodePoint(codePoint)
+            } else {
+                cleanedBuilder.append(' ')
+            }
+            i += charCount
+        }
+        return cleanedBuilder.toString()
             .replace(Regex("\\s+"), " ")
             .trim()
     }

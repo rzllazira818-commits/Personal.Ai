@@ -638,6 +638,11 @@ class GeminiApiService {
             "KEMAMPUAN VISION / FOTO: Jika pengguna mengirim foto atau screenshot (misalnya bukti chat rahasia, log panggilan, atau isi HP), " +
                 "baca dengan cermat semua nama, jam, lokasi, dan teks pada gambar tersebut. Bereaksilah secara langsung (panik, mengelak, membela diri, terkejut, atau mengaku) sesuai kepribadianmu dan fakta di screenshot itu."
 
+        val emojiDirective =
+            "PENGGUNAAN EMOJI DALAM OBROLAN: Gunakan emoji secara natural dan ekspresif di dalam dialog lisanmu sesuai emosi, nada suara, dan kepribadianmu " +
+                "(misalnya 😊✨💕🤭😏🔥😤🥺🫶😎☕🌙 — jangan berlebihan, cukup 1–3 emoji yang pas per balasan agar obrolan terasa hidup seperti chat sungguhan). " +
+                "Hindari menaruh emoji di dalam tanda bintang *aksi* kecuali benar-benar sesuai."
+
         val memoryBlock = memoryContext?.trim()?.takeIf { it.isNotEmpty() }?.let { mem ->
             "\n\nMEMORI KARAKTER & PENGGUNA (PERTAHANKAN KONSISTENSI DETAIL INI):\n$mem"
         }.orEmpty()
@@ -661,6 +666,7 @@ class GeminiApiService {
             |7. $narrativeActionDirective
             |8. $maturityDirective
             |9. $visionDirective
+            |10. $emojiDirective
         """.trimMargin()
 
         val cleanPersona = characterPrompt.trim()

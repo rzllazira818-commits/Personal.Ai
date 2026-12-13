@@ -33,20 +33,46 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BeachAccess
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.CollectionsBookmark
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.Mood
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Podcasts
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QueryStats
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -331,8 +357,9 @@ fun CharacterPhoneScreen(
                         }
                     }
 
-                    // Bottom Glassmorphism Dock
+                    // Bottom Glassmorphism Dock (matches user's 4-app dock + notification dots)
                     PhoneBottomDock(
+                        phoneData = phoneData,
                         onOpenApp = viewModel::openApp,
                         modifier = Modifier
                             .widthIn(max = 560.dp)
@@ -451,11 +478,195 @@ private fun PhoneTopStatusBar(
     }
 }
 
+private data class PhoneAppTileSpec(
+    val appId: PhoneAppId,
+    val icon: ImageVector,
+    val color: Color
+)
+
+@Composable
+private fun PhoneAppGridSection(
+    apps: List<PhoneAppTileSpec>,
+    phoneData: CharacterPhoneData,
+    onOpenApp: (PhoneAppId) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        apps.chunked(4).forEach { rowApps ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                rowApps.forEach { spec ->
+                    PhoneAppIconTile(
+                        appId = spec.appId,
+                        icon = spec.icon,
+                        color = spec.color,
+                        badgeCount = phoneData.badgeCountFor(spec.appId),
+                        onClick = { onOpenApp(spec.appId) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                repeat(4 - rowApps.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun PhoneHomePageOne(
     phoneData: CharacterPhoneData,
     isVoiceMemoPlaying: Boolean,
     onToggleVoiceMemo: () -> Unit,
+    onOpenApp: (PhoneAppId) -> Unit
+) {
+    val pageOneApps = remember {
+        listOf(
+            PhoneAppTileSpec(PhoneAppId.MUSIC, Icons.Rounded.MusicNote, Color(0xFFFB7185)),
+            PhoneAppTileSpec(PhoneAppId.GROUP_CHAT, Icons.Rounded.Forum, Color(0xFFF472B6)),
+            PhoneAppTileSpec(PhoneAppId.AFTER_HOURS, Icons.Rounded.Home, Color(0xFFFBBF24)),
+            PhoneAppTileSpec(PhoneAppId.MEMORY_ROLL, Icons.Rounded.PhotoCamera, Color(0xFF38BDF8)),
+            PhoneAppTileSpec(PhoneAppId.SECOND_HAND, Icons.Rounded.Sell, Color(0xFFFACC15)),
+            PhoneAppTileSpec(PhoneAppId.MM_CHAT, Icons.Rounded.AutoAwesome, Color(0xFFA78BFA)),
+            PhoneAppTileSpec(PhoneAppId.CALENDAR, Icons.Rounded.CalendarMonth, Color(0xFF60A5FA)),
+            PhoneAppTileSpec(PhoneAppId.MOOD_DIARY, Icons.Rounded.Mood, Color(0xFFF472B6)),
+            PhoneAppTileSpec(PhoneAppId.WISHLIST, Icons.Rounded.CardGiftcard, Color(0xFFFDE047)),
+            PhoneAppTileSpec(PhoneAppId.VOICE_MEMO, Icons.Rounded.Mic, Color(0xFFFB923C)),
+            PhoneAppTileSpec(PhoneAppId.HEART_STOCK, Icons.Rounded.Favorite, Color(0xFFF43F5E)),
+            PhoneAppTileSpec(PhoneAppId.GEMINI, Icons.Rounded.AutoAwesome, Color(0xFFF9A8D4)),
+            PhoneAppTileSpec(PhoneAppId.DIARY, Icons.AutoMirrored.Rounded.MenuBook, Color(0xFFFDE68A)),
+            PhoneAppTileSpec(PhoneAppId.CONFESSIONS_100, Icons.Rounded.Favorite, Color(0xFF93C5FD)),
+            PhoneAppTileSpec(PhoneAppId.LIFE_SNAPSHOT, Icons.Rounded.CameraAlt, Color(0xFFFBBF24)),
+            PhoneAppTileSpec(PhoneAppId.LOVE_RECEIPTS, Icons.Rounded.ReceiptLong, Color(0xFFC084FC)),
+            PhoneAppTileSpec(PhoneAppId.DRAW_TOGETHER, Icons.Rounded.Palette, Color(0xFF34D399)),
+            PhoneAppTileSpec(PhoneAppId.FM, Icons.Rounded.Radio, Color(0xFFFB7185)),
+            PhoneAppTileSpec(PhoneAppId.MESSAGES, Icons.Rounded.ChatBubble, Color(0xFF38BDF8)),
+            PhoneAppTileSpec(PhoneAppId.PRIVATE_PHONE, Icons.Rounded.Call, Color(0xFF34D399))
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Compact Playable Voice Memo Strip
+        Surface(
+            onClick = onToggleVoiceMemo,
+            color = Color(0x990F172A),
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, Color(0x5538BDF8)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("phone_voice_memo_widget")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF38BDF8)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isVoiceMemoPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = "Putar memo suara",
+                        tint = Color(0xFF060A14)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${phoneData.voiceMemoTitle} • ${phoneData.voiceMemoDuration}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF38BDF8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = phoneData.voiceMemoTranscript,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFE2E8F0),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (phoneData.loyaltyPercent >= 55) Color(0x2B34D399) else Color(0x2BF472B6)
+                ) {
+                    Text(
+                        text = "${phoneData.loyaltyPercent}%",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (phoneData.loyaltyPercent >= 55) Color(0xFF34D399) else Color(0xFFF472B6),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        PhoneAppGridSection(
+            apps = pageOneApps,
+            phoneData = phoneData,
+            onOpenApp = onOpenApp
+        )
+    }
+}
+
+@Composable
+private fun PhoneHomePageTwo(
+    phoneData: CharacterPhoneData,
+    onOpenApp: (PhoneAppId) -> Unit
+) {
+    val pageTwoApps = remember {
+        listOf(
+            PhoneAppTileSpec(PhoneAppId.PRIVATE_ALBUM, Icons.Rounded.PhotoLibrary, Color(0xFFF472B6)),
+            PhoneAppTileSpec(PhoneAppId.ISLAND, Icons.Rounded.BeachAccess, Color(0xFF34D399)),
+            PhoneAppTileSpec(PhoneAppId.BEDSIDE_NOTES, Icons.Rounded.EditNote, Color(0xFFE879F9)),
+            PhoneAppTileSpec(PhoneAppId.ONLY_YOU, Icons.Rounded.Favorite, Color(0xFFFB7185)),
+            PhoneAppTileSpec(PhoneAppId.OUR_FISH, Icons.Rounded.Spa, Color(0xFF38BDF8)),
+            PhoneAppTileSpec(PhoneAppId.HEART_TO_HEART, Icons.Rounded.Whatshot, Color(0xFFF43F5E)),
+            PhoneAppTileSpec(PhoneAppId.ELSEWHEN, Icons.AutoMirrored.Rounded.MenuBook, Color(0xFFFBBF24)),
+            PhoneAppTileSpec(PhoneAppId.INSTAGRAM, Icons.Rounded.PhotoCamera, Color(0xFF34D399)),
+            PhoneAppTileSpec(PhoneAppId.PRIVATE_PHONE, Icons.Rounded.Call, Color(0xFFFB923C)),
+            PhoneAppTileSpec(PhoneAppId.HEALTH, Icons.Rounded.MonitorHeart, Color(0xFFF87171)),
+            PhoneAppTileSpec(PhoneAppId.PODCAST, Icons.Rounded.Podcasts, Color(0xFFC084FC)),
+            PhoneAppTileSpec(PhoneAppId.READING_NOTES, Icons.AutoMirrored.Rounded.MenuBook, Color(0xFFFACC15)),
+            PhoneAppTileSpec(PhoneAppId.SOCIAL, Icons.Rounded.Public, Color(0xFFF97316)),
+            PhoneAppTileSpec(PhoneAppId.IF_LINE, Icons.Rounded.AutoAwesome, Color(0xFFFDE047)),
+            PhoneAppTileSpec(PhoneAppId.ECHO_CHAT, Icons.Rounded.Lock, Color(0xFFA78BFA)),
+            PhoneAppTileSpec(PhoneAppId.FILE_MANAGER, Icons.Rounded.Folder, Color(0xFF60A5FA)),
+            PhoneAppTileSpec(PhoneAppId.DAYS_MATTER, Icons.Rounded.Today, Color(0xFFE2E8F0)),
+            PhoneAppTileSpec(PhoneAppId.SCREEN_ACTIVITY, Icons.Rounded.QueryStats, Color(0xFFC084FC)),
+            PhoneAppTileSpec(PhoneAppId.MAILBOX, Icons.Rounded.Email, Color(0xFF38BDF8)),
+            PhoneAppTileSpec(PhoneAppId.VIRTUAL_MAP, Icons.Rounded.Map, Color(0xFF4ADE80))
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        PhoneAppGridSection(
+            apps = pageTwoApps,
+            phoneData = phoneData,
+            onOpenApp = onOpenApp
+        )
+    }
+}
+
+@Composable
+private fun PhoneHomePageThree(
+    phoneData: CharacterPhoneData,
     onOpenApp: (PhoneAppId) -> Unit
 ) {
     val dateLabel = remember {
@@ -470,7 +681,7 @@ private fun PhoneHomePageOne(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Clock + Loyalty Widget
         Surface(
@@ -535,120 +746,6 @@ private fun PhoneHomePageOne(
             }
         }
 
-        // Playable Voice Memo Widget
-        Surface(
-            onClick = onToggleVoiceMemo,
-            color = Color(0x990F172A),
-            shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, Color(0x5538BDF8)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("phone_voice_memo_widget")
-        ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF38BDF8)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isVoiceMemoPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                        contentDescription = "Putar memo suara",
-                        tint = Color(0xFF060A14)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = null,
-                            tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Voice Memo • ${phoneData.voiceMemoDuration}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF38BDF8)
-                        )
-                    }
-                    Text(
-                        text = phoneData.voiceMemoTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = phoneData.voiceMemoTranscript,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFCBD5E1),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        // First 4 App Icons on Page 1
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            PhoneAppIconTile(
-                appId = PhoneAppId.MESSAGES,
-                icon = Icons.Rounded.ChatBubble,
-                color = Color(0xFF38BDF8),
-                badgeCount = phoneData.badgeCountFor(PhoneAppId.MESSAGES),
-                onClick = { onOpenApp(PhoneAppId.MESSAGES) },
-                modifier = Modifier.weight(1f)
-            )
-            PhoneAppIconTile(
-                appId = PhoneAppId.ECHO_CHAT,
-                icon = Icons.Rounded.Lock,
-                color = Color(0xFFF472B6),
-                badgeCount = phoneData.badgeCountFor(PhoneAppId.ECHO_CHAT),
-                onClick = { onOpenApp(PhoneAppId.ECHO_CHAT) },
-                modifier = Modifier.weight(1f)
-            )
-            PhoneAppIconTile(
-                appId = PhoneAppId.PRIVATE_ALBUM,
-                icon = Icons.Rounded.PhotoLibrary,
-                color = Color(0xFFA78BFA),
-                badgeCount = phoneData.badgeCountFor(PhoneAppId.PRIVATE_ALBUM),
-                onClick = { onOpenApp(PhoneAppId.PRIVATE_ALBUM) },
-                modifier = Modifier.weight(1f)
-            )
-            PhoneAppIconTile(
-                appId = PhoneAppId.PRIVATE_PHONE,
-                icon = Icons.Rounded.Call,
-                color = Color(0xFF34D399),
-                badgeCount = phoneData.badgeCountFor(PhoneAppId.PRIVATE_PHONE),
-                onClick = { onOpenApp(PhoneAppId.PRIVATE_PHONE) },
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun PhoneHomePageTwo(
-    phoneData: CharacterPhoneData,
-    onOpenApp: (PhoneAppId) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
         // Diary Snippet Widget
         Surface(
             onClick = { onOpenApp(PhoneAppId.DIARY) },
@@ -687,69 +784,6 @@ private fun PhoneHomePageTwo(
             }
         }
 
-        // Remaining Apps on Page 2
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            PhoneAppIconTile(
-                appId = PhoneAppId.DIARY,
-                icon = Icons.AutoMirrored.Rounded.MenuBook,
-                color = Color(0xFFA78BFA),
-                onClick = { onOpenApp(PhoneAppId.DIARY) },
-                modifier = Modifier.weight(1f)
-            )
-            PhoneAppIconTile(
-                appId = PhoneAppId.BEDSIDE_NOTES,
-                icon = Icons.Rounded.EditNote,
-                color = Color(0xFFFBBF24),
-                onClick = { onOpenApp(PhoneAppId.BEDSIDE_NOTES) },
-                modifier = Modifier.weight(1f)
-            )
-            PhoneAppIconTile(
-                appId = PhoneAppId.VIRTUAL_MAP,
-                icon = Icons.Rounded.Map,
-                color = Color(0xFF34D399),
-                onClick = { onOpenApp(PhoneAppId.VIRTUAL_MAP) },
-                modifier = Modifier.weight(1f)
-            )
-            PhoneAppIconTile(
-                appId = PhoneAppId.SCREEN_ACTIVITY,
-                icon = Icons.Rounded.QueryStats,
-                color = Color(0xFF38BDF8),
-                onClick = { onOpenApp(PhoneAppId.SCREEN_ACTIVITY) },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Start
-        ) {
-            PhoneAppIconTile(
-                appId = PhoneAppId.CONTACTS,
-                icon = Icons.Rounded.Contacts,
-                color = Color(0xFFFB7185),
-                onClick = { onOpenApp(PhoneAppId.CONTACTS) },
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(modifier = Modifier.weight(3f))
-        }
-    }
-}
-
-@Composable
-private fun PhoneHomePageThree(
-    phoneData: CharacterPhoneData,
-    onOpenApp: (PhoneAppId) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
         Surface(
             color = Color(0x990F172A),
             shape = RoundedCornerShape(20.dp),
@@ -758,7 +792,7 @@ private fun PhoneHomePageThree(
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = "Ringkasan Aktivitas & Jejak",
@@ -778,37 +812,42 @@ private fun PhoneHomePageThree(
             }
         }
 
-        Surface(
-            onClick = { onOpenApp(PhoneAppId.SCREEN_ACTIVITY) },
-            color = Color(0x990F172A),
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, Color(0x5538BDF8)),
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Buka Screen Activity", style = MaterialTheme.typography.titleSmall, color = Color(0xFF38BDF8))
-                Text(
-                    text = "Pantau aplikasi mana yang paling sering dibuka larut malam.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFCBD5E1)
-                )
+            Surface(
+                onClick = { onOpenApp(PhoneAppId.SCREEN_ACTIVITY) },
+                color = Color(0x990F172A),
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, Color(0x5538BDF8)),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Screen Activity", style = MaterialTheme.typography.titleSmall, color = Color(0xFF38BDF8))
+                    Text(
+                        text = "Cek penggunaan aplikasi",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFCBD5E1)
+                    )
+                }
             }
-        }
 
-        Surface(
-            onClick = { onOpenApp(PhoneAppId.VIRTUAL_MAP) },
-            color = Color(0x990F172A),
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, Color(0x5534D399)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Buka Virtual Map / GPS", style = MaterialTheme.typography.titleSmall, color = Color(0xFF34D399))
-                Text(
-                    text = "Cek koordinat lokasi terakhir dan riwayat persinggahan.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFCBD5E1)
-                )
+            Surface(
+                onClick = { onOpenApp(PhoneAppId.VIRTUAL_MAP) },
+                color = Color(0x990F172A),
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, Color(0x5534D399)),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Virtual Map", style = MaterialTheme.typography.titleSmall, color = Color(0xFF34D399))
+                    Text(
+                        text = "Lacak lokasi GPS",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFCBD5E1)
+                    )
+                }
             }
         }
     }
@@ -827,16 +866,16 @@ private fun PhoneAppIconTile(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 4.dp)
+            .padding(vertical = 4.dp, horizontal = 2.dp)
             .testTag("phone_app_${appId.name.lowercase()}"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(contentAlignment = Alignment.TopEnd) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = color.copy(alpha = 0.22f),
-                border = BorderStroke(1.dp, color.copy(alpha = 0.55f)),
-                modifier = Modifier.size(54.dp)
+                color = Color(0x88292524),
+                border = BorderStroke(1.dp, color.copy(alpha = 0.45f)),
+                modifier = Modifier.size(52.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -850,7 +889,7 @@ private fun PhoneAppIconTile(
             if (badgeCount > 0) {
                 Box(
                     modifier = Modifier
-                        .size(18.dp)
+                        .size(16.dp)
                         .clip(CircleShape)
                         .background(Color(0xFFEF4444)),
                     contentAlignment = Alignment.Center
@@ -863,7 +902,7 @@ private fun PhoneAppIconTile(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = appId.title,
             style = MaterialTheme.typography.labelSmall,
@@ -877,46 +916,73 @@ private fun PhoneAppIconTile(
 
 @Composable
 private fun PhoneBottomDock(
+    phoneData: CharacterPhoneData,
     onOpenApp: (PhoneAppId) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = Color(0x99111827),
+        color = Color(0x881C1917),
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
             val dockItems = listOf(
-                Triple(PhoneAppId.PRIVATE_PHONE, Icons.Rounded.Call, Color(0xFF34D399)),
-                Triple(PhoneAppId.MESSAGES, Icons.Rounded.ChatBubble, Color(0xFF38BDF8)),
-                Triple(PhoneAppId.ECHO_CHAT, Icons.Rounded.Lock, Color(0xFFF472B6)),
-                Triple(PhoneAppId.PRIVATE_ALBUM, Icons.Rounded.PhotoLibrary, Color(0xFFA78BFA))
+                PhoneAppTileSpec(PhoneAppId.CARD_ALBUM, Icons.Rounded.CollectionsBookmark, Color(0xFFF472B6)),
+                PhoneAppTileSpec(PhoneAppId.ALBUM, Icons.Rounded.PhotoLibrary, Color(0xFFC084FC)),
+                PhoneAppTileSpec(PhoneAppId.DEBATE_ARENA, Icons.Rounded.Balance, Color(0xFF38BDF8)),
+                PhoneAppTileSpec(PhoneAppId.CONTACTS, Icons.Rounded.Contacts, Color(0xFF2DD4BF))
             )
-            dockItems.forEach { (appId, icon, tint) ->
-                Surface(
-                    onClick = { onOpenApp(appId) },
-                    shape = RoundedCornerShape(14.dp),
-                    color = tint.copy(alpha = 0.22f),
-                    border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
+            dockItems.forEach { spec ->
+                val badge = phoneData.badgeCountFor(spec.appId)
+                Column(
                     modifier = Modifier
-                        .size(48.dp)
-                        .testTag("phone_dock_${appId.name.lowercase()}")
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onOpenApp(spec.appId) }
+                        .padding(vertical = 2.dp)
+                        .testTag("phone_dock_${spec.appId.name.lowercase()}"),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = appId.title,
-                            tint = tint,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    Box(contentAlignment = Alignment.TopEnd) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0x88292524),
+                            border = BorderStroke(1.dp, spec.color.copy(alpha = 0.45f)),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = spec.icon,
+                                    contentDescription = spec.appId.title,
+                                    tint = spec.color,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        if (badge > 0 || spec.appId != PhoneAppId.CARD_ALBUM) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFEF4444))
+                            )
+                        }
                     }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = spec.appId.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

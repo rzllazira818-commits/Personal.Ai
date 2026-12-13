@@ -25,6 +25,8 @@ enum class PhoneAppId(
     VOICE_MEMO("Voice Memo"),
     HEART_STOCK("HeartStock"),
     GEMINI("Gemini"),
+    CONFESSIONS_100("100 Confessions"),
+    LIFE_SNAPSHOT("Life Snapshot"),
     LOVE_RECEIPTS("Love Receipts"),
     DRAW_TOGETHER("Draw Together"),
     FM("FM"),
@@ -152,7 +154,11 @@ data class CharacterPhoneData(
         PhoneAppId.MESSAGES -> regularMessages.size.coerceAtMost(9)
         PhoneAppId.ECHO_CHAT -> echoSecretChats.count { it.isSuspicious }
             .takeIf { it > 0 } ?: echoSecretChats.size.coerceAtMost(3)
-        PhoneAppId.PRIVATE_PHONE -> callLogs.count { it.isSuspicious || it.callType == "Tak Terjawab" }
+        PhoneAppId.PRIVATE_PHONE -> callLogs.count { it.isSuspicious || it.callType == "Tak Terjawab" }.coerceAtLeast(1)
+        PhoneAppId.GROUP_CHAT, PhoneAppId.MM_CHAT, PhoneAppId.IF_LINE -> 2
+        PhoneAppId.INSTAGRAM, PhoneAppId.SOCIAL, PhoneAppId.MAILBOX -> 3
+        PhoneAppId.CONFESSIONS_100, PhoneAppId.HEART_TO_HEART, PhoneAppId.PRIVATE_ALBUM -> 1
+        PhoneAppId.CONTACTS -> contacts.count { it.isSuspicious }.takeIf { it > 0 } ?: 1
         else -> 0
     }
 }

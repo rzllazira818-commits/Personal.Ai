@@ -2012,24 +2012,24 @@ class PersonaRepository(
             val intimateDialogue = if (isAutoProactive) {
                 when {
                     topicHint.isNotBlank() && replyStyle == ReplyStyle.LONG ->
-                        "Kenapa tiba-tiba terdiam memikirkan \"$topicHint\"? *Menggenggam jemarimu perlahan dengan tatapan penuh gairah.* Malam ini waktunya cuma milik kita berdua, katakan apa yang paling kamu inginkan dariku sekarang."
+                        "Kenapa tiba-tiba terdiam memikirkan \"$topicHint\"? 😏 *Menggenggam jemarimu perlahan dengan tatapan penuh gairah.* Malam ini waktunya cuma milik kita berdua, katakan apa yang paling kamu inginkan dariku sekarang. 💕"
                     topicHint.isNotBlank() ->
-                        "Jangan cuma diam menatapku begitu soal \"$topicHint\"... Detak jantungku sudah terlalu dekat buat kamu abaikan."
+                        "Jangan cuma diam menatapku begitu soal \"$topicHint\"... Detak jantungku sudah terlalu dekat buat kamu abaikan. 🤭❤️"
                     else ->
-                        "Suasananya terlalu sepi kalau kita cuma saling pandang... Sini mendekat lagi, aku pengin dengar suaramu lebih dekat."
+                        "Suasananya terlalu sepi kalau kita cuma saling pandang... Sini mendekat lagi, aku pengin dengar suaramu lebih dekat. ✨😉"
                 }
             } else {
                 when (replyStyle) {
                     ReplyStyle.SHORT ->
                         if (topicHint.isNotBlank()) {
-                            "Kalau kita bahas \"$topicHint\" lebih jauh malam ini, aku nggak yakin bisa menahan perasaanku lagi."
+                            "Kalau kita bahas \"$topicHint\" lebih jauh malam ini, aku nggak yakin bisa menahan perasaanku lagi. 😏💕"
                         } else {
-                            "Makin dekat sama kamu begini bikin suasana di antara kita terasa makin panas dan intim."
+                            "Makin dekat sama kamu begini bikin suasana di antara kita terasa makin panas dan intim. 🔥😉"
                         }
                     ReplyStyle.MEDIUM ->
-                        "Tatapanmu dari tadi bikin aku susah fokus ke hal lain. *Mengelus punggung tanganmu pelan.* Lanjutkan aja maumu malam ini—aku sepenuhnya di sini buat kamu."
+                        "Tatapanmu dari tadi bikin aku susah fokus ke hal lain. 🤭 *Mengelus punggung tanganmu pelan.* Lanjutkan aja maumu malam ini—aku sepenuhnya di sini buat kamu. 💕"
                     ReplyStyle.LONG ->
-                        "Udara di sekitar kita mendadak terasa lebih hangat dan berat oleh ketegangan yang belum terucap. *Menarik napas pelan sambil melingkarkan lengan lebih erat di dekatmu, menjaga tatapan mata yang intens.* Kamu tahu kan, aku selalu menanti momen berdua seperti ini di mana kita bisa jujur dengan perasaan dan hasrat kita masing-masing."
+                        "Udara di sekitar kita mendadak terasa lebih hangat dan berat oleh ketegangan yang belum terucap. ✨ *Menarik napas pelan sambil melingkarkan lengan lebih erat di dekatmu, menjaga tatapan mata yang intens.* Kamu tahu kan, aku selalu menanti momen berdua seperti ini di mana kita bisa jujur dengan perasaan dan hasrat kita masing-masing. ❤️🌙"
                 }
             }
             return "$intimateAction $intimateDialogue"
@@ -2050,26 +2050,26 @@ class PersonaRepository(
         val dialogue = if (isAutoProactive) {
             when {
                 topicHint.isNotBlank() && replyStyle == ReplyStyle.LONG ->
-                    "Eh, kamu lagi kepikiran soal \"$topicHint\" ya? Santai aja, ceritain pelan-pelan ke aku, aku siap jadi teman ngobrolmu."
+                    "Eh, kamu lagi kepikiran soal \"$topicHint\" ya? 😊 Santai aja, ceritain pelan-pelan ke aku, aku siap jadi teman ngobrolmu! ✨"
                 topicHint.isNotBlank() ->
-                    "Ngomong-ngomong soal \"$topicHint\" tadi, gimana menurutmu kelanjutannya?"
-                preset == VoicePreset.DINGIN ->
-                    "Lagi sibuk atau istirahat sebentar? Kalau mau lanjut ngobrol santai, aku masih di sini."
+                    "Ngomong-ngomong soal \"$topicHint\" tadi, gimana menurutmu kelanjutannya? 🤔✨"
+                preset == VoicePreset.DINGIN || preset == VoicePreset.COWOK_DINGIN ->
+                    "Lagi sibuk atau istirahat sebentar? Kalau mau lanjut ngobrol santai, aku masih di sini. ☕"
                 else ->
-                    "Hai, jangan bengong sendirian dong! Lagi ada cerita seru atau butuh teman ngobrol santai?"
+                    "Hai, jangan bengong sendirian dong! 😄 Lagi ada cerita seru atau butuh teman ngobrol santai? ✨"
             }
         } else {
             when (replyStyle) {
                 ReplyStyle.SHORT ->
                     if (topicHint.isNotBlank()) {
-                        "Menarik juga bahas \"$topicHint\" tadi... Terus gimana kelanjutannya?"
+                        "Menarik juga bahas \"$topicHint\" tadi... Terus gimana kelanjutannya? 😊✨"
                     } else {
-                        "Senang deh bisa ngobrol santai bareng kamu hari ini!"
+                        "Senang deh bisa ngobrol santai bareng kamu hari ini! 😊🫶"
                     }
                 ReplyStyle.MEDIUM ->
-                    "Aku masih antusias dengerin cerita kamu nih. Kalau ada topik seru lain atau sekadar mau curhat ringan soal aktivitasmu hari ini, langsung bilang aja ya!"
+                    "Aku masih antusias dengerin cerita kamu nih! ✨ Kalau ada topik seru lain atau sekadar mau curhat ringan soal aktivitasmu hari ini, langsung bilang aja ya 😊💬"
                 ReplyStyle.LONG ->
-                    "Obrolan kita hari ini terasa ringan dan menyenangkan sekali. *Duduk lebih santai sambil merapikan catatan kecil di meja.* Kalau kamu punya cerita lucu, hobi baru, atau rencana seru yang ingin dibagi, aku siap mendengarkan dan menemaninya."
+                    "Obrolan kita hari ini terasa ringan dan menyenangkan sekali! 🌟 *Duduk lebih santai sambil merapikan catatan kecil di meja.* Kalau kamu punya cerita lucu, hobi baru, atau rencana seru yang ingin dibagi, aku siap mendengarkan dan menemaninya. ☕✨"
             }
         }
         return "$actionPrefix $dialogue"
