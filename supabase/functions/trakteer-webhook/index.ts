@@ -107,12 +107,15 @@ function resolveCendolQuantity(body: TrakteerPayload): number {
 }
 
 function calculateDiamonds(cendolCount: number): number {
-  if (CENDOL_TO_DIAMONDS_MAP[cendolCount]) {
+  if (CENDOL_TO_DIAMONDS_MAP[cendolCount] !== undefined) {
     return CENDOL_TO_DIAMONDS_MAP[cendolCount];
   }
-  // Formula fleksibel jika jumlah cendol custom (rasio ~100 diamond per cendol untuk jumlah besar)
+  if (cendolCount >= 15) return 1600;
+  if (cendolCount >= 9) return 900;
+  if (cendolCount >= 3) return 300;
   return Math.round(cendolCount * 100);
 }
+
 
 Deno.serve(async (req: Request) => {
   // Tangani Pre-flight CORS request
