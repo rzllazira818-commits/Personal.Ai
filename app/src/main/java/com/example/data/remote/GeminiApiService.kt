@@ -279,8 +279,13 @@ class GeminiApiService {
             |Kamu bertugas membuat pembaruan simulasi isi HP pribadi karakter AI bernama "$characterName" dalam format JSON VALID.
             |
             |WAKTU & KEADAAN DUNIA CERITA:
-            |- Jam Virtual HP Karakter: $timeContextBlock
+            |- Jam Virtual HP Karakter Saat Ini: $timeContextBlock
             |- Status Kebersamaan: $presenceBlock
+            |- ATURAN KONSISTENSI WAKTU (KRUSIAL): Semua timestamp "time" pada pesan masuk/keluar, log panggilan, dan catatan harus bernilai SAMA ATAU LEBIH AWAL (<=) dari jam virtual saat ini ($timeContextBlock). Dilarang keras menulis jam di masa depan untuk riwayat pesan atau panggilan yang sudah lewat!
+            |- ATURAN TARGET JANJI KE DEPAN: Jika ada pesan berisi ajakan/janji yang akan datang, waktu target janji harus logis terhadap jam sekarang ($timeContextBlock) (misal: jika pagi, target janji siang/sore/malam). Waktu pengiriman chat itu sendiri tetap jam saat ini ($timeContextBlock).
+            |- BATASI KONTAK RAHASIA: Maksimal hanya 1 orang kontak rahasia (gunakan nama tetap: "$randomThirdPartySeed"). Dilarang menambah banyak kontak rahasia baru.
+            |- VARIASI KEGIATAN & TEMPAT: Gunakan lokasi dan aktivitas menarik (misal: "$randomVenueSeed", pameran seni, kuliner khas, taman kota, rooftop bistro, atau bioskop). Jangan melulu tempat ngopi terus.
+            |- ARAH & PERAN CHAT: Pastikan pengirim dan penerima jelas. Kontak rahasia mengajak/mengabari, dan $characterName menanggapi dengan waspada. Jangan terbalik peran.
             |- ATURAN LARANGAN META: Isi HP, chat, dan catatan adalah privasi dunia cerita; karakter DILARANG menyadari atau menyinggung bahwa User mengubah jam virtual, menekan tombol sinkronkan, atau mengintip HP.
             |
             |DATA KARAKTER:
@@ -297,17 +302,17 @@ class GeminiApiService {
             |
             |$scenarioDirective
             |
-            |TULIS JSON DENGAN SKEMA TEPAT SEPERTI INI (bahasa Indonesia natural, singkat, realistis, gunakan timestamp "time" yang sesuai dengan Jam Virtual $timeContextBlock):
+            |TULIS JSON DENGAN SKEMA TEPAT SEPERTI INI (bahasa Indonesia natural, realistis, tanpa teks vulgar/eksplisit, gunakan jam yang konsisten dengan $timeContextBlock):
             |{
-            |  "voiceMemoTitle": "judul file memo misal Memo_Malam.m4a",
+            |  "voiceMemoTitle": "judul file memo misal Memo_Pribadi.m4a",
             |  "voiceMemoDuration": "00:24",
             |  "voiceMemoTranscript": "isi rekaman suara 1-2 kalimat personal karakter",
             |  "diarySnippet": "cuplikan 1 kalimat diary terbaru",
             |  "regularMessages": [
             |    {
             |      "sender": "nama pengirim",
-            |      "preview": "ringkasan chat terbaru sesuai jam virtual sekarang",
-            |      "time": "12:30",
+            |      "preview": "ringkasan chat terbaru",
+            |      "time": "$timeContextBlock",
             |      "isSuspicious": false,
             |      "thread": [
             |        {"speaker": "nama pengirim", "text": "isi pesan"},
@@ -317,19 +322,19 @@ class GeminiApiService {
             |  ],
             |  "echoSecretChats": [
             |    {
-            |      "sender": "nama kontak (JANGAN pakai Mr. K)",
-            |      "preview": "preview chat Echo terbaru (jika ada janji sebutkan jam misal 16:00 & tempat)",
-            |      "time": "12:30",
+            |      "sender": "$randomThirdPartySeed (Terkunci)",
+            |      "preview": "ringkasan chat rahasia (sebutkan janji yang masuk akal terhadap jam $timeContextBlock)",
+            |      "time": "$timeContextBlock",
             |      "isSuspicious": ${allowCheatingScenario && !isAbsolutelyLoyal},
             |      "thread": [
-            |        {"speaker": "nama kontak", "text": "pesan pertama"},
-            |        {"speaker": "$characterName", "text": "balasan karakter"},
-            |        {"speaker": "nama kontak", "text": "pesan lanjutan"}
+            |        {"speaker": "${randomThirdPartySeed.substringBefore(" (")}", "text": "pesan dari orang ketiga"},
+            |        {"speaker": "$characterName", "text": "balasan hati-hati dari karakter"},
+            |        {"speaker": "${randomThirdPartySeed.substringBefore(" (")}", "text": "pesan konfirmasi"}
             |      ]
             |    }
             |  ],
             |  "callLogs": [
-            |    {"name": "nama kontak", "phoneNumber": "+62 812-••••-xxxx", "callType": "Keluar", "duration": "08m 15d", "time": "12:15", "isSuspicious": false}
+            |    {"name": "nama kontak", "phoneNumber": "+62 812-••••-xxxx", "callType": "Keluar", "duration": "06m 15d", "time": "$timeContextBlock", "isSuspicious": false}
             |  ],
             |  "diaryEntries": [
             |    {"dateLabel": "Hari Ini • $timeContextBlock", "mood": "suasana hati", "title": "judul diary", "content": "isi diary 2-3 kalimat yang merujuk obrolan & jam terbaru"}
@@ -338,15 +343,15 @@ class GeminiApiService {
             |    {"title": "judul catatan", "body": "isi poin catatan", "updatedAt": "$timeContextBlock", "isPinned": true}
             |  ],
             |  "mapLocations": [
-            |    {"placeName": "nama lokasi realistis Indonesia (JANGAN pakai lounge lantai 4)", "addressHint": "detail aktivitas", "timeLabel": "$timeContextBlock", "isCurrent": true, "isSuspicious": false}
+            |    {"placeName": "$randomVenueSeed", "addressHint": "detail aktivitas", "timeLabel": "$timeContextBlock", "isCurrent": true, "isSuspicious": false}
             |  ],
             |  "screenActivities": [
-            |    {"appName": "Nama Aplikasi", "minutesUsed": 85}
+            |    {"appName": "VelvetChat", "minutesUsed": 65}
             |  ],
             |  "contacts": [
-            |    {"name": "nama kontak", "relationTag": "hubungan", "number": "+62 8xx-xxxx-xxxx", "secretNote": "catatan tersembunyi", "isSuspicious": false}
+            |    {"name": "nama kontak", "relationTag": "hubungan", "number": "+62 8xx-xxxx-xxxx", "secretNote": "catatan", "isSuspicious": false}
             |  ],
-            |  "summaryForChatContext": "Ringkasan 3-4 kalimat tentang isi HP terbaru (jam virtual, nama orang yang dihubungi, janji/lokasi di GPS, isi Echo Chat/Pesan, serta sikap karakter) agar AI di ruang chat mengingat semuanya."
+            |  "summaryForChatContext": "Ringkasan 3-4 kalimat tentang isi HP terbaru (jam virtual, janji/lokasi di GPS, isi Echo Chat/Pesan, serta sikap karakter) agar AI di ruang chat mengingat semuanya secara akurat."
             |}
         """.trimMargin()
 

@@ -469,13 +469,44 @@ class PersonaRepository(
         }
         val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(stateSnapshot.virtualClockOffsetMs)
         val timeHHmm = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+        val ongoingAppointments = PhoneAppointmentStorage.findOngoingAppointments(
+            stateSnapshot.pendingAppointments,
+            virtualNowMs
+        )
+        val completedAppointments = PhoneAppointmentStorage.findCompletedAppointments(
+            stateSnapshot.pendingAppointments,
+            virtualNowMs
+        )
+        if (completedAppointments.isNotEmpty()) {
+            val updatedAppointments = stateSnapshot.pendingAppointments.map { appt: PhoneAppointmentItem ->
+                if (completedAppointments.any { it.id == appt.id }) appt.copy(isResolved = true) else appt
+            }
+            phoneEconomyMutex.withLock {
+                saveEconomyStateAndSummary(character, stateSnapshot.copy(pendingAppointments = updatedAppointments))
+            }
+        }
+
+        val ongoingOuting = ongoingAppointments.firstOrNull()
+        val ongoingHint = ongoingOuting?.let { appt ->
+            val place = if (appt.venue.isNotBlank()) " di ${appt.venue}" else ""
+            val alibi = if (appt.alibiReason.isNotBlank()) " dengan alibi/alasan: \"${appt.alibiReason}\"" else ""
+            val endHHmm = VirtualClockHelper.formatTimeHHmm(appt.endEpochMs)
+            " [SEDANG BERADA DI LUAR]: Karakter saat ini sedang berada di luar$place untuk urusannya (dimulai jam ${appt.targetTimeLabel}, berlangsung hingga $endHHmm WIB)$alibi. ATURAN PENTING: Jam virtual saat ini ($timeHHmm) MASIH DALAM WAKTU KEGIATAN TERSEBUT. DILARANG KERAS tiba-tiba sudah berada di rumah/kamar seolah urusan sudah selesai!"
+        }.orEmpty()
+
+        val isUserSleeping = stateSnapshot.isLeftAlone && stateSnapshot.leftAloneReason.lowercase().contains("tidur")
+        val sleepingHint = if (isUserSleeping) {
+            " [KONDISI PENGGUNA]: PENGGUNA SEDANG TIDUR/BERISTIRAHAT. Pengguna tidak bisa diajak bicara langsung di dalam adegan sampai bangun. Hanya berbisik pelan, memandangi pengguna tidur, mengirim pesan pelan, atau beraktivitas sendiri secara diam-diam tanpa ada dialog dari pengguna."
+        } else ""
+
         val dueAppointments = PhoneAppointmentStorage.findDueAppointments(
             stateSnapshot.pendingAppointments,
             virtualNowMs
         )
         val dueHint = dueAppointments.firstOrNull()?.let { appt ->
             val place = if (appt.venue.isNotBlank()) " di ${appt.venue}" else ""
-            " Saat ini waktu janji (${appt.targetTimeLabel}) dengan ${appt.partnerName}$place tentang \"${appt.topic}\" SUDAH TIBA; singgung atau respons agenda ini secara alami sesuai sifat & kesetiaanmu!"
+            val alibiText = if (appt.isSecretEcho && appt.alibiReason.isNotBlank()) " Gunakan alibi: \"${appt.alibiReason}\"." else ""
+            " Saat ini waktu janji (${appt.targetTimeLabel}) dengan ${appt.partnerName}$place tentang \"${appt.topic}\" SUDAH TIBA;$alibiText singgung atau respons agenda ini secara alami sesuai sifat & kesetiaanmu!"
         }.orEmpty()
         val leftAloneHint = if (stateSnapshot.isLeftAlone) {
             " Karakter saat ini sedang sendiri/ditinggal sementara (${stateSnapshot.leftAloneReason.ifBlank { "tanpa pengguna di dekatnya" }})."
@@ -492,15 +523,15 @@ class PersonaRepository(
         val rawHistory = chatMessageDao.getMessagesForCharacterOnce(characterId)
         val continuationPrompt = if (settings.adultModeEnabled) {
             if (isAutoProactive) {
-                "Mode 18+ aktif (pukul $timeHHmm WIB).$leftAloneHint$workReturnHint$dueHint Pengguna diam sejenak—kirim 1 pesan lanjutan bernuansa romansa dewasa yang hangat, intim, dan sedikit menggoda sambil menyambung percakapan terakhir (jangan ulangi kalimat sebelumnya). Gunakan *aksi* kedekatan yang ekspresif.$noMetaTail"
+                "Mode 18+ aktif (pukul $timeHHmm WIB).$leftAloneHint$sleepingHint$workReturnHint$ongoingHint$dueHint Pengguna diam sejenak—kirim 1 pesan lanjutan bernuansa romansa dewasa yang hangat, intim, dan sedikit menggoda sambil menyambung percakapan terakhir (jangan ulangi kalimat sebelumnya). Gunakan *aksi* kedekatan yang ekspresif.$noMetaTail"
             } else {
-                "Mode 18+ aktif (pukul $timeHHmm WIB).$leftAloneHint$workReturnHint$dueHint Lanjutkan narasi atau obrolanmu dengan nuansa romansa dewasa yang lebih intim, ekspresif, dan matang sambil menyambung adegan terakhir tanpa mengulang kalimat sebelumnya.$noMetaTail"
+                "Mode 18+ aktif (pukul $timeHHmm WIB).$leftAloneHint$sleepingHint$workReturnHint$ongoingHint$dueHint Lanjutkan narasi atau obrolanmu dengan nuansa romansa dewasa yang lebih intim, ekspresif, dan matang sambil menyambung adegan terakhir tanpa mengulang kalimat sebelumnya.$noMetaTail"
             }
         } else {
             if (isAutoProactive) {
-                "Mode Standar aktif (pukul $timeHHmm WIB).$leftAloneHint$workReturnHint$dueHint Pengguna belum membalas beberapa saat—kirim 1 pesan lanjutan yang ringan, ramah, santai, dan menyambung obrolan terakhir (jangan ulangi kalimat yang sama).$noMetaTail"
+                "Mode Standar aktif (pukul $timeHHmm WIB).$leftAloneHint$sleepingHint$workReturnHint$ongoingHint$dueHint Pengguna belum membalas beberapa saat—kirim 1 pesan lanjutan yang ringan, ramah, santai, dan menyambung obrolan terakhir (jangan ulangi kalimat yang sama).$noMetaTail"
             } else {
-                "Mode Standar aktif (pukul $timeHHmm WIB).$leftAloneHint$workReturnHint$dueHint Lanjutkan narasi atau obrolanmu dengan gaya ringan, ramah, dan umum secara natural tanpa mengulang kalimat sebelumnya.$noMetaTail"
+                "Mode Standar aktif (pukul $timeHHmm WIB).$leftAloneHint$sleepingHint$workReturnHint$ongoingHint$dueHint Lanjutkan narasi atau obrolanmu dengan gaya ringan, ramah, dan umum secara natural tanpa mengulang kalimat sebelumnya.$noMetaTail"
             }
         }
 
@@ -512,6 +543,12 @@ class PersonaRepository(
                 text = when {
                     stateSnapshot.pendingWorkReturnNote.isNotBlank() ->
                         "(Sekarang pukul $timeHHmm WIB. Aku baru saja pulang kerja dan menemuimu lagi.)"
+                    ongoingOuting != null -> {
+                        val endHHmm = VirtualClockHelper.formatTimeHHmm(ongoingOuting.endEpochMs)
+                        "(Sekarang pukul $timeHHmm WIB. Karakter masih berada di ${ongoingOuting.venue.ifBlank { "luar" }} untuk urusannya hingga $endHHmm WIB dan belum pulang. Lanjutkan narasinya.)"
+                    }
+                    isUserSleeping ->
+                        "(Sekarang pukul $timeHHmm WIB. Pengguna masih tertidur lelap. Lanjutkan aktivitas atau monolog diam-diammu.)"
                     isAutoProactive ->
                         if (settings.adultModeEnabled) {
                             "(Sekarang pukul $timeHHmm WIB. Pengguna masih terdiam menatapmu dalam suasana yang hangat dan intim. Lanjutkan inisiatifmu.)"
@@ -551,6 +588,8 @@ class PersonaRepository(
                 virtualNowMs = virtualNowMs,
                 isLeftAlone = stateSnapshot.isLeftAlone,
                 dueAppointment = dueAppointments.firstOrNull(),
+                ongoingAppointment = ongoingOuting,
+                isSleeping = isUserSleeping,
                 pendingWorkReturnNote = stateSnapshot.pendingWorkReturnNote
             )
 
@@ -955,7 +994,8 @@ class PersonaRepository(
                     messages = messages,
                     unlockedCards = unlockedCards,
                     poolCards = poolCards,
-                    economyLoyaltyDelta = state.loyaltyModifier
+                    economyLoyaltyDelta = state.loyaltyModifier,
+                    virtualNowMs = virtualNowMs
                 )
             } else {
                 CharacterPhoneGenerator.generateDynamicFallback(
@@ -1050,7 +1090,8 @@ class PersonaRepository(
                 messages = messages,
                 unlockedCards = unlockedCards,
                 poolCards = poolCards,
-                economyLoyaltyDelta = stateSnapshot.loyaltyModifier
+                economyLoyaltyDelta = stateSnapshot.loyaltyModifier,
+                virtualNowMs = virtualNowMs
             )
         } else {
             null
@@ -1068,18 +1109,22 @@ class PersonaRepository(
             "Pesan ada: [$reg]; Echo ada: [$echo]"
         }.orEmpty()
 
+        val voicePreset = VoicePreset.fromStored(character.voicePreset)
+        val primarySecretContact = CharacterPhoneGenerator.getPrimarySecretContact(character.id, character.name, voicePreset)
+        val primaryVenueSpec = CharacterPhoneGenerator.pickActivityVenue(character.id, 0)
+
         val aiResult = geminiApiService.generateCharacterPhoneJson(
             apiKey = settings.apiKey,
             model = settings.modelName,
             characterName = character.name,
             systemPrompt = character.systemPrompt,
-            voicePreset = VoicePreset.fromStored(character.voicePreset),
+            voicePreset = voicePreset,
             level = character.level,
             loyaltyPercent = loyaltyProfile.percent,
             isAbsolutelyLoyal = loyaltyProfile.isAbsolutelyLoyal,
             allowCheatingScenario = loyaltyProfile.allowCheatingScenario,
-            randomThirdPartySeed = CharacterPhoneGenerator.pickRandomThirdParty(character.name),
-            randomVenueSeed = CharacterPhoneGenerator.pickRandomVenue(),
+            randomThirdPartySeed = primarySecretContact,
+            randomVenueSeed = primaryVenueSpec.name,
             recentMessages = messages,
             virtualTimeLabel = virtualTimeLabel,
             isLeftAlone = stateSnapshot.isLeftAlone,
@@ -1101,7 +1146,8 @@ class PersonaRepository(
             character = character,
             unlockedCards = unlockedCards,
             poolCards = poolCards,
-            loyaltyProfile = loyaltyProfile
+            loyaltyProfile = loyaltyProfile,
+            virtualNowMs = virtualNowMs
         ) ?: run {
             if (usedPaidDiamonds) {
                 refundDiamondsAndSync(DiamondEconomy.COST_FORCE_PHONE_SYNC)
@@ -2232,6 +2278,8 @@ class PersonaRepository(
         virtualNowMs: Long = System.currentTimeMillis(),
         isLeftAlone: Boolean = false,
         dueAppointment: PhoneAppointmentItem? = null,
+        ongoingAppointment: PhoneAppointmentItem? = null,
+        isSleeping: Boolean = false,
         pendingWorkReturnNote: String = ""
     ): String {
         val preset = VoicePreset.fromStored(character.voicePreset)
@@ -2244,10 +2292,19 @@ class PersonaRepository(
                 "*Tersenyum menyambutmu yang baru masuk pukul $timeHHmm WIB.* Udah pulang kerja? Capek nggak hari ini? Duduk dulu gih, cerita gimana tadi di luar."
             }
         }
+        if (ongoingAppointment != null) {
+            val placeText = if (ongoingAppointment.venue.isNotBlank()) " di ${ongoingAppointment.venue}" else ""
+            val alibi = if (ongoingAppointment.alibiReason.isNotBlank()) " (${ongoingAppointment.alibiReason})" else ""
+            return "*Masih berada di sekitar${placeText.ifBlank { " lokasi luar" }} pukul $timeHHmm WIB menyelesaikan urusannya$alibi. Mengirim pesan singkat lewat ponsel agar kamu tidak cemas.*"
+        }
+        if (isSleeping) {
+            return "*Memandangimu yang sedang tertidur lelap pukul $timeHHmm WIB, menarik selimut perlahan agar kamu tidak kedinginan lalu berbisik lembut.* Tidur yang nyenyak ya..."
+        }
         if (dueAppointment != null) {
             val placeText = if (dueAppointment.venue.isNotBlank()) " di ${dueAppointment.venue}" else ""
             return if (dueAppointment.isSecretEcho) {
-                "*Melirik jam $timeHHmm WIB di ponselnya sebentar sambil merapikan pakaian dengan sikap agak terburu.* Eh, jam segini aku ada urusan sebentar$placeText... aku harus jalan dulu ya, nanti kukabari."
+                val alibiText = if (dueAppointment.alibiReason.isNotBlank()) " Alasan: \"${dueAppointment.alibiReason}\"." else ""
+                "*Melirik jam $timeHHmm WIB di ponselnya sebentar sambil merapikan pakaian dengan sikap agak terburu.* Eh, jam segini aku ada urusan sebentar$placeText... aku harus jalan dulu ya, nanti kukabari.$alibiText"
             } else {
                 "*Mengecek jam $timeHHmm WIB di layar ponselnya lalu menoleh padamu.* Oh iya, sudah jam ${dueAppointment.targetTimeLabel} nih—ada agenda dengan ${dueAppointment.partnerName}$placeText. Kamu ingat kan?"
             }
@@ -2536,7 +2593,8 @@ class PersonaRepository(
                 messages = messages,
                 unlockedCards = unlockedCards,
                 poolCards = poolCards,
-                economyLoyaltyDelta = state.loyaltyModifier
+                economyLoyaltyDelta = state.loyaltyModifier,
+                virtualNowMs = virtualNowMs
             )
         } else {
             null
@@ -2677,7 +2735,8 @@ class PersonaRepository(
                     messages = messages,
                     unlockedCards = unlockedCards,
                     poolCards = poolCards,
-                    economyLoyaltyDelta = state.loyaltyModifier
+                    economyLoyaltyDelta = state.loyaltyModifier,
+                    virtualNowMs = virtualNowMs
                 )
 
                 val (isSecret, triggeredItem) = ChatPhoneBridgeHelper.detectChatTriggeredPhoneMessage(
@@ -2685,10 +2744,15 @@ class PersonaRepository(
                     userText = userText,
                     modelText = modelText,
                     virtualNowMs = virtualNowMs,
-                    loyaltyProfile = loyaltyProfile
+                    loyaltyProfile = loyaltyProfile,
+                    characterId = character.id,
+                    voicePreset = VoicePreset.fromStored(character.voicePreset)
                 )
 
                 val dueIds = PhoneAppointmentStorage.findDueAppointments(state.pendingAppointments, virtualNowMs)
+                    .map { it.id }
+                    .toSet()
+                val completedIds = PhoneAppointmentStorage.findCompletedAppointments(state.pendingAppointments, virtualNowMs)
                     .map { it.id }
                     .toSet()
 
@@ -2725,7 +2789,11 @@ class PersonaRepository(
 
                 val updatedAppointments = PhoneAppointmentStorage.mergePersistentAppointments(
                     existing = state.pendingAppointments.map { appt ->
-                        if (appt.id in dueIds) appt.copy(triggeredInChat = true) else appt
+                        when {
+                            appt.id in completedIds -> appt.copy(isResolved = true)
+                            appt.id in dueIds -> appt.copy(triggeredInChat = true)
+                            else -> appt
+                        }
                     },
                     phoneData = updatedPhoneData,
                     virtualNowMs = virtualNowMs,

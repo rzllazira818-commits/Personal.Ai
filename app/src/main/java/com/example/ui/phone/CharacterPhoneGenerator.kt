@@ -169,19 +169,29 @@ data class CharacterPhoneData(
 
 object CharacterPhoneGenerator {
 
-    private val indonesianThirdPartyPool = listOf(
+    private val indonesianMaleSecretPool = listOf(
         "Dimas (Rekan Kantor)",
         "Reza (Pelatih Gym)",
         "Raka (Teman Lama)",
-        "Kak Hendra",
         "Bima (Fotografer)",
         "Fajar (Klien Proyek)",
-        "Bagas Pratama",
-        "Galih (Kenalan Kafe)",
-        "Aldi (Senior Kampus)",
-        "Dito Kurniawan",
-        "Nando Wijaya"
+        "Bagas Pratama (Senior Kampus)",
+        "Galih (Kenalan Komunitas)",
+        "Aldi (Desainer)"
     )
+
+    private val indonesianFemaleSecretPool = listOf(
+        "Maya (Rekan Kantor)",
+        "Siska (Teman Lama)",
+        "Clara (Klien Proyek)",
+        "Audrey (Desainer)",
+        "Nadine (Fotografer)",
+        "Tiara (Kenalan Acara)",
+        "Bella (Senior Kampus)",
+        "Dina Lestari (Konsultan)"
+    )
+
+    private val indonesianThirdPartyPool = indonesianMaleSecretPool + indonesianFemaleSecretPool
 
     private val indonesianFriendPool = listOf(
         "Nadia (Sahabat)",
@@ -190,18 +200,32 @@ object CharacterPhoneGenerator {
         "Vina (Adik Sepupu)"
     )
 
-    private val indonesianVenuePool = listOf(
-        "Kopi Kenangan Senopati",
-        "Studio Gym Kemang",
-        "Bistro Rooftop SCBD",
-        "Kafe Taman Menteng",
-        "Lobby Hotel Dharmawangsa",
-        "Kedai Ramen Blok M",
-        "Co-working Space Kuningan",
-        "Resto Tepi Danau BSD",
-        "Apartemen Casa Grande",
-        "Teras Senja Kemang"
+    data class ActivityVenueSpec(
+        val name: String,
+        val activityKind: String,
+        val addressHint: String
     )
+
+    val indonesianVenueSpecs = listOf(
+        ActivityVenueSpec("Galeri Seni Salihara", "Lihat Pameran Seni Kontemporer", "Pasar Minggu, Jakarta Selatan"),
+        ActivityVenueSpec("Museum MACAN", "Koleksi Seni Modern & Foto Estetik", "Kebon Jeruk, Jakarta Barat"),
+        ActivityVenueSpec("Bistro Rooftop SCBD", "Makan Malam Santai Lampu Kota", "Kawasan SCBD Sudirman"),
+        ActivityVenueSpec("Kedai Dimsum & Teh Tebet", "Kulineran Santai & Ngobrol", "Tebet Barat, Jakarta Selatan"),
+        ActivityVenueSpec("Resto Tepi Danau BSD", "Santap Sore Tepi Danau", "The Breeze BSD City"),
+        ActivityVenueSpec("Plaza Senayan XXI", "Nonton Film Bioskop Malam", "Gelora, Tanah Abang"),
+        ActivityVenueSpec("Gelora Bung Karno (GBK)", "Jalan Sore & Jogging Santai", "Senayan, Jakarta Pusat"),
+        ActivityVenueSpec("Tebet Eco Park", "Jalan Santai Kanopi Taman Kota", "Tebet, Jakarta Selatan"),
+        ActivityVenueSpec("Co-working Space Kuningan", "Diskusi Proyek & Revisi Kreatif", "Karet Kuningan, Setiabudi"),
+        ActivityVenueSpec("Studio Foto Antasari", "Sesi Foto Konsep & Portofolio", "Pangeran Antasari, Cilandak"),
+        ActivityVenueSpec("Grand Indonesia Skybridge", "Belanja Keperluan & Jalan Santai", "Thamrin, Jakarta Pusat"),
+        ActivityVenueSpec("Toko Buku Aksara Kemang", "Buku & Musik Rilisan Fisik", "Kemang Raya, Jakarta Selatan"),
+        ActivityVenueSpec("Kedai Ramen Bar Blok M", "Kuliner Hangat Malam Hari", "Melawai, Blok M"),
+        ActivityVenueSpec("Lobby Lounge Dharmawangsa", "Pertemuan Tenang & Elegan", "Kebayoran Baru, Jakarta Selatan"),
+        ActivityVenueSpec("Apartemen Casa Grande", "Istirahat Santai di Unit Privat", "Casablanca, Menteng Dalam"),
+        ActivityVenueSpec("Teras Senja Kemang", "Ngobrol Santai Menikmati Sore", "Bangka, Mampang Prapatan")
+    )
+
+    private val indonesianVenuePool = indonesianVenueSpecs.map { it.name }
 
     private val safeHomePool = listOf(
         "Apartemen Velvet Residence",
@@ -218,6 +242,34 @@ object CharacterPhoneGenerator {
         0xFFFBBF24L
     )
 
+    fun getPrimarySecretContact(
+        characterId: String,
+        characterName: String,
+        preset: VoicePreset = VoicePreset.MANJA_LEMBUT
+    ): String {
+        val seed = abs(characterId.hashCode() + characterName.hashCode())
+        val pool = if (preset.gender == com.example.data.local.CharacterGender.MALE) indonesianFemaleSecretPool else indonesianMaleSecretPool
+        val filtered = pool.filter { !it.lowercase().contains(characterName.lowercase()) }
+        return filtered.ifEmpty { pool }[seed % (filtered.ifEmpty { pool }).size]
+    }
+
+    fun getSecondarySecretContact(
+        characterId: String,
+        characterName: String,
+        preset: VoicePreset = VoicePreset.MANJA_LEMBUT
+    ): String {
+        val seed = abs(characterId.hashCode() + characterName.hashCode())
+        val pool = if (preset.gender == com.example.data.local.CharacterGender.MALE) indonesianFemaleSecretPool else indonesianMaleSecretPool
+        val filtered = pool.filter { !it.lowercase().contains(characterName.lowercase()) }
+        val effective = filtered.ifEmpty { pool }
+        return effective[(seed + 3) % effective.size]
+    }
+
+    fun pickActivityVenue(characterId: String, offset: Int = 0): ActivityVenueSpec {
+        val seed = abs(characterId.hashCode() + offset)
+        return indonesianVenueSpecs[seed % indonesianVenueSpecs.size]
+    }
+
     fun pickRandomThirdParty(excludeCharacterName: String): String {
         val cleanExclude = excludeCharacterName.trim().lowercase()
         val candidates = indonesianThirdPartyPool.filter { !it.lowercase().contains(cleanExclude) }
@@ -225,6 +277,62 @@ object CharacterPhoneGenerator {
     }
 
     fun pickRandomVenue(): String = indonesianVenuePool.random()
+
+    fun computeSensibleAppointmentHourMinute(
+        virtualNowMs: Long,
+        seed: Int = 0
+    ): Pair<Int, Int> {
+        val (curHour, curMin) = VirtualClockHelper.getHourAndMinute(virtualNowMs)
+        return when (curHour) {
+            in 4..9 -> {
+                // Morning: schedule for lunch or afternoon
+                when (abs(seed) % 3) {
+                    0 -> 12 to 30
+                    1 -> 15 to 45
+                    else -> 19 to 0
+                }
+            }
+            in 10..13 -> {
+                // Midday: schedule for afternoon or dinner
+                when (abs(seed) % 2) {
+                    0 -> 16 to 30
+                    else -> 19 to 30
+                }
+            }
+            in 14..17 -> {
+                // Afternoon: schedule for dinner or evening
+                when (abs(seed) % 2) {
+                    0 -> 19 to 15
+                    else -> 20 to 30
+                }
+            }
+            in 18..21 -> {
+                // Evening: schedule for later tonight
+                when (abs(seed) % 2) {
+                    0 -> 22 to 15
+                    else -> 23 to 0
+                }
+            }
+            else -> {
+                // Late night (22..03): sneak out shortly or tomorrow afternoon
+                if (curHour >= 22) {
+                    val nextH = (curHour + 1) % 24
+                    nextH to 15
+                } else {
+                    14 to 30
+                }
+            }
+        }
+    }
+
+    fun computeAlibiForTime(hour: Int, venueName: String): String {
+        return when (hour) {
+            in 5..11 -> "Ada urusan berkas kantor dan dokumen penting yang harus diantar ke sekitar $venueName"
+            in 12..15 -> "Ada janji makan siang dan rapat revisi kerjaan bareng rekan di $venueName"
+            in 16..19 -> "Ada lembur mendadak dan perlu ambil perlengkapan kerja di sekitar $venueName"
+            else -> "Keluar sebentar ke minimarket dan beli kebutuhan titipan mendesak di dekat $venueName"
+        }
+    }
 
     fun computeLoyaltyProfile(
         character: CharacterEntity,
@@ -341,7 +449,8 @@ object CharacterPhoneGenerator {
         messages: List<ChatMessageEntity>,
         unlockedCards: List<GachaCardEntity>,
         poolCards: List<GachaPoolCardEntity>,
-        economyLoyaltyDelta: Int = 0
+        economyLoyaltyDelta: Int = 0,
+        virtualNowMs: Long = System.currentTimeMillis()
     ): CharacterPhoneData {
         val profile = computeLoyaltyProfile(character, messages, economyLoyaltyDelta)
         val storedJson = character.phoneStateJson?.trim()
@@ -351,7 +460,8 @@ object CharacterPhoneGenerator {
                 character = character,
                 unlockedCards = unlockedCards,
                 poolCards = poolCards,
-                loyaltyProfile = profile
+                loyaltyProfile = profile,
+                virtualNowMs = virtualNowMs
             )?.let { (data, _) ->
                 return data
             }
@@ -361,7 +471,8 @@ object CharacterPhoneGenerator {
             messages = messages,
             unlockedCards = unlockedCards,
             poolCards = poolCards,
-            loyaltyProfile = profile
+            loyaltyProfile = profile,
+            virtualNowMs = virtualNowMs
         )
     }
 
@@ -370,15 +481,21 @@ object CharacterPhoneGenerator {
         character: CharacterEntity,
         unlockedCards: List<GachaCardEntity>,
         poolCards: List<GachaPoolCardEntity>,
-        loyaltyProfile: LoyaltyProfile
+        loyaltyProfile: LoyaltyProfile,
+        virtualNowMs: Long = System.currentTimeMillis()
     ): Pair<CharacterPhoneData, String>? {
         return runCatching {
             val cleaned = extractJsonObjectString(rawJson) ?: return null
             val root = JSONObject(cleaned)
             val charName = character.name
-            val replacementName = pickRandomThirdParty(charName)
-            val replacementVenue = pickRandomVenue()
+            val voicePreset = VoicePreset.fromStored(character.voicePreset)
+            val replacementName = getPrimarySecretContact(character.id, charName, voicePreset)
+            val replacementVenue = pickActivityVenue(character.id, 0).name
             val forceClean = loyaltyProfile.isAbsolutelyLoyal || !loyaltyProfile.allowCheatingScenario
+
+            val nowHHmm = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+            val timeMinus30 = VirtualClockHelper.formatTimeHHmm(virtualNowMs - 30 * 60_000L)
+            val timeMinus60 = VirtualClockHelper.formatTimeHHmm(virtualNowMs - 60 * 60_000L)
 
             fun cleanText(value: String): String =
                 sanitizeNoBannedTemplates(value.trim(), replacementName, replacementVenue)
@@ -394,7 +511,7 @@ object CharacterPhoneGenerator {
                     if (forceClean) {
                         "Hari ini aku terus kepikiran obrolan kita. Rasanya tenang banget kalau kamu ada di dekatku."
                     } else {
-                        "Aku harus hati-hati mengatur jadwalku malam ini supaya nggak ada yang curiga."
+                        "Aku harus hati-hati mengatur jadwalku supaya nggak ada yang curiga."
                     }
                 }
             )
@@ -411,12 +528,14 @@ object CharacterPhoneGenerator {
             val regularMessages = parseMessageList(
                 array = root.optJSONArray("regularMessages"),
                 forceClean = forceClean,
-                clean = ::cleanText
+                clean = ::cleanText,
+                defaultTime = nowHHmm
             )
             val echoSecretChats = parseMessageList(
                 array = root.optJSONArray("echoSecretChats"),
                 forceClean = forceClean,
-                clean = ::cleanText
+                clean = ::cleanText,
+                defaultTime = timeMinus30
             )
 
             val callLogs = buildList {
@@ -431,7 +550,7 @@ object CharacterPhoneGenerator {
                                 phoneNumber = obj.optString("phoneNumber").ifBlank { "+62 812-••••-0000" },
                                 callType = obj.optString("callType").ifBlank { "Masuk" },
                                 duration = obj.optString("duration").ifBlank { "03m 12d" },
-                                time = obj.optString("time").ifBlank { "20:15" },
+                                time = obj.optString("time").ifBlank { timeMinus30 },
                                 isSuspicious = suspicious
                             )
                         )
@@ -446,7 +565,7 @@ object CharacterPhoneGenerator {
                         val obj = arr.optJSONObject(i) ?: continue
                         add(
                             PhoneDiaryEntry(
-                                dateLabel = cleanText(obj.optString("dateLabel").ifBlank { "Hari Ini" }),
+                                dateLabel = cleanText(obj.optString("dateLabel").ifBlank { "Hari Ini • $timeMinus30" }),
                                 mood = cleanText(obj.optString("mood").ifBlank { "Tenang" }),
                                 title = cleanText(obj.optString("title").ifBlank { "Catatan Pribadi" }),
                                 content = cleanText(obj.optString("content"))
@@ -465,7 +584,7 @@ object CharacterPhoneGenerator {
                             PhoneNoteItem(
                                 title = cleanText(obj.optString("title").ifBlank { "Catatan" }),
                                 body = cleanText(obj.optString("body")),
-                                updatedAt = obj.optString("updatedAt").ifBlank { "Hari ini" },
+                                updatedAt = obj.optString("updatedAt").ifBlank { timeMinus30 },
                                 isPinned = obj.optBoolean("isPinned", i == 0)
                             )
                         )
@@ -485,7 +604,7 @@ object CharacterPhoneGenerator {
                             PhoneMapLocation(
                                 placeName = cleanText(obj.optString("placeName").ifBlank { replacementVenue }),
                                 addressHint = cleanText(obj.optString("addressHint").ifBlank { "Aktivitas tercatat" }),
-                                timeLabel = obj.optString("timeLabel").ifBlank { "Baru saja" },
+                                timeLabel = obj.optString("timeLabel").ifBlank { if (i == 0) "Sekarang ($nowHHmm)" else timeMinus60 },
                                 xFraction = dx,
                                 yFraction = dy,
                                 isCurrent = obj.optBoolean("isCurrent", i == 0),
@@ -575,12 +694,16 @@ object CharacterPhoneGenerator {
         val loyaltyPercent = loyaltyProfile.percent
         val hasAffairScenario = loyaltyProfile.allowCheatingScenario && !loyaltyProfile.isAbsolutelyLoyal
 
+        val voicePreset = VoicePreset.fromStored(character.voicePreset)
+        val primarySecretContact = getPrimarySecretContact(character.id, character.name, voicePreset)
+        val primarySecretShort = primarySecretContact.substringBefore(" (")
         val friendName = indonesianFriendPool[abs(character.id.hashCode()) % indonesianFriendPool.size]
         val friendShort = friendName.substringBefore(" (")
-        val randomThirdParty = pickRandomThirdParty(name)
-        val thirdPartyShort = randomThirdParty.substringBefore(" (")
-        val randomVenue = pickRandomVenue()
-        val secondVenue = indonesianVenuePool.filter { it != randomVenue }.random()
+
+        val venueSpec = pickActivityVenue(character.id, 0)
+        val randomVenue = venueSpec.name
+        val secondVenueSpec = pickActivityVenue(character.id, 4)
+        val secondVenue = secondVenueSpec.name
         val homePlace = safeHomePool[abs(character.id.hashCode()) % safeHomePool.size]
 
         val lastUserMsg = messages.lastOrNull { it.role == "user" }?.content?.take(80)
@@ -590,25 +713,30 @@ object CharacterPhoneGenerator {
 
         val voiceMemoTranscript = when {
             hasAffairScenario ->
-                "Aku masih kepikiran pertemuan dengan $thirdPartyShort tadi. Semoga percakapan kita di chat tetap aman dan nggak bikin salah paham."
+                "Aku masih kepikiran ajakan dari $primarySecretShort tadi. Semoga percakapan di Echo Chat tetap aman dan nggak bikin curiga."
             hasActiveConflict ->
-                "Detak jantungku masih kencang habis ketegangan dan konflik kita barusan. Aku butuh waktu sebentar buat menenangkan diri, tapi perasaanku belum berubah."
+                "Detak jantungku masih kencang habis ketegangan kita barusan. Aku butuh waktu sebentar buat menenangkan diri, tapi perasaanku belum berubah."
             else ->
                 "Hari ini aku kangen banget ngobrol lebih lama sama kamu. Rasanya selalu tenang kalau dengar kabarmu."
         }
 
         val diarySnippet = when {
             hasAffairScenario ->
-                "Hari ini pikiranku agak terbagi antara obrolan kita dan ajakan dari $thirdPartyShort di $randomVenue."
+                "Hari ini pikiranku agak terbagi antara obrolan kita dan janji dengan $primarySecretShort di $randomVenue."
             hasActiveConflict ->
                 "Konflik barusan bikin suasana hatiku terguncang. Aku berharap kita bisa bicara jujur setelah emosi reda."
             else ->
-                "Kesetiaanku tetap utuh buat kamu. Obrolan tadi bikin malamku terasa hangat."
+                "Kesetiaanku tetap utuh buat kamu. Obrolan tadi bikin hariku terasa hangat."
         }
 
         val nowHHmm = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
-        val futureTargetMs = virtualNowMs + (2 * 3_600_000L)
-        val futureHHmm = VirtualClockHelper.formatTimeHHmm(futureTargetMs)
+        val timeMinus12 = VirtualClockHelper.formatTimeHHmm(virtualNowMs - 12 * 60_000L)
+        val timeMinus35 = VirtualClockHelper.formatTimeHHmm(virtualNowMs - 35 * 60_000L)
+        val timeMinus70 = VirtualClockHelper.formatTimeHHmm(virtualNowMs - 70 * 60_000L)
+        val timeMinus120 = VirtualClockHelper.formatTimeHHmm(virtualNowMs - 120 * 60_000L)
+
+        val (targetH, targetM) = computeSensibleAppointmentHourMinute(virtualNowMs, abs(character.id.hashCode()))
+        val futureHHmm = String.format("%02d:%02d", targetH, targetM)
 
         val regularMessages = buildList {
             if (!lastUserMsg.isNullOrBlank()) {
@@ -628,25 +756,25 @@ object CharacterPhoneGenerator {
                 PhoneMessageItem(
                     sender = friendName,
                     preview = if (hasAffairScenario) {
-                        "Eh serius kamu nanti jam $futureHHmm jadi ketemu di $randomVenue bareng $thirdPartyShort?"
+                        "Eh serius nanti jam $futureHHmm jadi ketemuan di $randomVenue bareng $primarySecretShort?"
                     } else if (isLeftAlone) {
                         "Lagi sendirian dulu ya $name (${leftAloneReason.ifBlank { "lagi ditinggal sebentar" }})? Jangan lupa kabari dia nanti!"
                     } else {
-                        "Jangan lupa istirahat ya $name, salam buat pasanganmu juga!"
+                        "Jangan lupa istirahat ya $name, salam hangat buat pasanganmu juga!"
                     },
-                    time = nowHHmm,
+                    time = timeMinus12,
                     isSuspicious = hasAffairScenario,
                     fullThread = if (hasAffairScenario) {
                         listOf(
-                            friendShort to "Eh, kamu lagi di mana malam ini?",
-                            name to "Baru selesai urusan di sekitar $randomVenue nih.",
-                            friendShort to "Eh serius kamu tadi mampir ke $randomVenue bareng $thirdPartyShort?"
+                            friendShort to "Eh, kamu lagi ada jadwal ke mana hari ini?",
+                            name to "Nanti ada urusan di sekitar $randomVenue.",
+                            friendShort to "Eh serius nanti jam $futureHHmm jadi ketemuan di $randomVenue bareng $primarySecretShort?"
                         )
                     } else {
                         listOf(
                             friendShort to "Lagi ngapain sekarang, $name?",
                             name to "Baru beres ngobrol hangat sama dia, lagi santai aja di rumah.",
-                            friendShort to "Jangan lupa istirahat ya $name, salam buat pasanganmu juga!"
+                            friendShort to "Jangan lupa istirahat ya $name, salam hangat buat pasanganmu juga!"
                         )
                     }
                 )
@@ -655,7 +783,7 @@ object CharacterPhoneGenerator {
                 PhoneMessageItem(
                     sender = "Kurir Ekspres",
                     preview = "Paket atas nama $name sudah diterima di resepsionis.",
-                    time = "16:35",
+                    time = timeMinus70,
                     isSuspicious = false,
                     fullThread = listOf(
                         "Kurir Ekspres" to "Permisi Kak $name, paket sudah dititipkan di lobi ya.",
@@ -665,27 +793,87 @@ object CharacterPhoneGenerator {
             )
         }
 
+        val scenarioIndex = abs(character.id.hashCode()) % 6
+        val primaryEchoMessage = when (scenarioIndex) {
+            0 -> PhoneMessageItem(
+                sender = "$primarySecretContact (Terkunci)",
+                preview = "Tiket pameran di $randomVenue buat jam $futureHHmm udah siap. Nanti ketemu di lobi ya.",
+                time = timeMinus12,
+                isSuspicious = true,
+                fullThread = listOf(
+                    primarySecretShort to "Tiket pameran di $randomVenue buat jam $futureHHmm udah siap. Nanti ketemu di lobi ya.",
+                    name to "Oke, aku usahakan urusan di sini beres tepat waktu. Nanti aku kabari begitu jalan.",
+                    primarySecretShort to "Sip, kabari ya. Jangan lupa bersihkan obrolan ini biar aman."
+                )
+            )
+            1 -> PhoneMessageItem(
+                sender = "$primarySecretContact (Terkunci)",
+                preview = "Meja santap malam di $randomVenue udah aman buat jam $futureHHmm nanti. Datang tepat waktu ya.",
+                time = timeMinus12,
+                isSuspicious = true,
+                fullThread = listOf(
+                    primarySecretShort to "Meja santap malam di $randomVenue udah aman buat jam $futureHHmm nanti. Datang tepat waktu ya.",
+                    name to "Iya, aku pastikan berangkat tanpa bikin curiga. Tunggu kabar dari aku ya.",
+                    primarySecretShort to "Tenang aja, aku tunggu di lantai dasar jam $futureHHmm."
+                )
+            )
+            2 -> PhoneMessageItem(
+                sender = "$primarySecretContact (Terkunci)",
+                preview = "Rooftop di $randomVenue suasananya lagi tenang. Jam $futureHHmm kita ngobrol santai di sana ya.",
+                time = timeMinus12,
+                isSuspicious = true,
+                fullThread = listOf(
+                    primarySecretShort to "Rooftop di $randomVenue suasananya lagi tenang. Jam $futureHHmm kita ngobrol santai di sana ya.",
+                    name to "Bentar ya, aku siapin alasan keluar dulu biar nggak ditanyain.",
+                    primarySecretShort to "Aman, nanti langsung naik ke spot outdoor ya."
+                )
+            )
+            3 -> PhoneMessageItem(
+                sender = "$primarySecretContact (Terkunci)",
+                preview = "Draf revisi portofolio di $randomVenue udah siap dibahas bareng jam $futureHHmm nanti.",
+                time = timeMinus12,
+                isSuspicious = true,
+                fullThread = listOf(
+                    primarySecretShort to "Draf revisi portofolio di $randomVenue udah siap dibahas bareng jam $futureHHmm nanti.",
+                    name to "Siap, aku bawa tablet sekalian. Obrolan ini aku arsipkan ya.",
+                    primarySecretShort to "Bagus, nanti kita selesaikan cepat jam $futureHHmm."
+                )
+            )
+            4 -> PhoneMessageItem(
+                sender = "$primarySecretContact (Terkunci)",
+                preview = "Nanti jam $futureHHmm mampir ke $randomVenue yuk, tempatnya teduh dan nyaman buat jalan santai.",
+                time = timeMinus12,
+                isSuspicious = true,
+                fullThread = listOf(
+                    primarySecretShort to "Nanti jam $futureHHmm mampir ke $randomVenue yuk, tempatnya teduh dan nyaman buat jalan santai.",
+                    name to "Boleh, tapi jangan lama-lama ya. Nanti aku pamit cari udara segar.",
+                    primarySecretShort to "Siap, sampai ketemu jam $futureHHmm di dekat jembatan kayu."
+                )
+            )
+            else -> PhoneMessageItem(
+                sender = "$primarySecretContact (Terkunci)",
+                preview = "Kursi baris tengah di $randomVenue buat jam $futureHHmm udah aman. Ketemu langsung di depan teater ya.",
+                time = timeMinus12,
+                isSuspicious = true,
+                fullThread = listOf(
+                    primarySecretShort to "Kursi baris tengah di $randomVenue buat jam $futureHHmm udah aman. Ketemu langsung di depan teater ya.",
+                    name to "Oke, aku langsung meluncur ke sana begitu urusan rumah beres.",
+                    primarySecretShort to "Sip, sampai ketemu jam $futureHHmm ya. Hapus notifnya."
+                )
+            )
+        }
+
         val echoSecretChats = if (hasAffairScenario) {
             listOf(
-                PhoneMessageItem(
-                    sender = "$randomThirdParty (Terkunci)",
-                    preview = "Jangan lupa ya jam $futureHHmm nanti ketemu di $randomVenue, kabari kalau sudah jalan.",
-                    time = nowHHmm,
-                    isSuspicious = true,
-                    fullThread = listOf(
-                        thirdPartyShort to "Nanti jam $futureHHmm jadi mampir ke $randomVenue kan?",
-                        name to "Bentar ya, aku lagi bales chat dia dulu biar nggak curiga.",
-                        thirdPartyShort to "Oke, aku tunggu di $randomVenue jam $futureHHmm. Jangan lupa hapus notif chat ini ya."
-                    )
-                ),
+                primaryEchoMessage,
                 PhoneMessageItem(
                     sender = "$friendShort (Arsip Pribadi)",
-                    preview = "Pokoknya aku bilang ke dia tadi lagi lembur kerja.",
-                    time = nowHHmm,
+                    preview = "Pokoknya kalau ditanya, aku bilang kamu tadi lagi nemenin urusan kerjaan.",
+                    time = timeMinus35,
                     isSuspicious = true,
                     fullThread = listOf(
-                        name to "Kalau dia nanya, bilang aja aku tadi ketemu klien ya.",
-                        friendShort to "Duh $name, hati-hati loh. Jangan sampai ketahuan beneran."
+                        name to "Kalau dia nanya, bilang aja aku tadi nemenin kamu cari berkas ya.",
+                        friendShort to "Iya $name, santai aja. Tapi jangan sampai ketahuan dan hati-hati ya."
                     )
                 )
             )
@@ -694,7 +882,7 @@ object CharacterPhoneGenerator {
                 PhoneMessageItem(
                     sender = "$friendShort (Rencana Kejutan)",
                     preview = "Bantu pilihin kado spesial buat dia dong, pengen kasih kejutan minggu ini.",
-                    time = "20:30",
+                    time = timeMinus35,
                     isSuspicious = false,
                     fullThread = listOf(
                         name to "Lagi nyari kado yang berkesan nih buat dia, menurutmu bagusnya apa?",
@@ -705,7 +893,7 @@ object CharacterPhoneGenerator {
                 PhoneMessageItem(
                     sender = "Wishlist Hadiah",
                     preview = "Daftar ide kencan & kejutan romantis untuk berdua.",
-                    time = "18:10",
+                    time = timeMinus70,
                     isSuspicious = false,
                     fullThread = listOf(
                         name to "Pengen ngajak dia makan malam tenang di $secondVenue akhir pekan nanti."
@@ -717,27 +905,27 @@ object CharacterPhoneGenerator {
         val callLogs = if (hasAffairScenario) {
             listOf(
                 PhoneCallLogItem(
-                    name = randomThirdParty,
+                    name = primarySecretContact,
                     phoneNumber = "+62 813-••••-4729",
                     callType = "Keluar",
-                    duration = "11m 48d",
-                    time = "22:12",
+                    duration = "08m 14d",
+                    time = timeMinus35,
                     isSuspicious = true
                 ),
                 PhoneCallLogItem(
                     name = friendName,
                     phoneNumber = "+62 812-3390-8811",
                     callType = "Masuk",
-                    duration = "06m 15d",
-                    time = "19:40",
+                    duration = "05m 12d",
+                    time = timeMinus70,
                     isSuspicious = false
                 ),
                 PhoneCallLogItem(
                     name = "Kamu",
                     phoneNumber = "Panggilan Suara",
                     callType = "Masuk",
-                    duration = "09m 30d",
-                    time = "17:15",
+                    duration = "14m 20d",
+                    time = timeMinus120,
                     isSuspicious = false
                 )
             )
@@ -748,7 +936,7 @@ object CharacterPhoneGenerator {
                     phoneNumber = "Panggilan Suara",
                     callType = "Masuk",
                     duration = "18m 40d",
-                    time = "20:45",
+                    time = timeMinus35,
                     isSuspicious = false
                 ),
                 PhoneCallLogItem(
@@ -756,7 +944,7 @@ object CharacterPhoneGenerator {
                     phoneNumber = "+62 812-3390-8811",
                     callType = "Masuk",
                     duration = "05m 12d",
-                    time = "18:20",
+                    time = timeMinus70,
                     isSuspicious = false
                 )
             )
@@ -764,14 +952,14 @@ object CharacterPhoneGenerator {
 
         val diaryEntries = listOf(
             PhoneDiaryEntry(
-                dateLabel = "Hari Ini • 23:10",
+                dateLabel = "Hari Ini • $timeMinus12",
                 mood = when {
                     hasAffairScenario -> "Gelisah & Bimbang"
                     hasActiveConflict -> "Tegang & Terluka"
                     else -> "Hangat & Setia"
                 },
                 title = when {
-                    hasAffairScenario -> "Dilema Malam Ini"
+                    hasAffairScenario -> "Dilema Hari Ini"
                     hasActiveConflict -> "Setelah Ketegangan Tadi"
                     else -> "Tentang Kita Hari Ini"
                 },
@@ -785,9 +973,9 @@ object CharacterPhoneGenerator {
                     append(
                         when {
                             hasAffairScenario ->
-                                "Jujur ada godaan dari $thirdPartyShort yang mengajak bertemu di $randomVenue. Kesetiaanku sedang diuji ($loyaltyPercent%)."
+                                "Jujur ada janji dengan $primarySecretShort di $randomVenue. Kesetiaanku sedang diuji ($loyaltyPercent%)."
                             hasActiveConflict ->
-                                "Ketegangan atau konflik barusan masih membekas, tapi kesetiaanku ($loyaltyPercent%) tetap terjaga tanpa ada orang ketiga."
+                                "Ketegangan barusan masih membekas, tapi kesetiaanku ($loyaltyPercent%) tetap terjaga tanpa ada orang ketiga."
                             else ->
                                 "Nggak ada satu pun yang bisa menggantikan posisimu (Lv.${character.level}, Kesetiaan $loyaltyPercent%). Aku selalu ingin jujur dan terbuka."
                         }
@@ -795,10 +983,10 @@ object CharacterPhoneGenerator {
                 }
             ),
             PhoneDiaryEntry(
-                dateLabel = "Kemarin • 21:50",
+                dateLabel = "Kemarin • $timeMinus120",
                 mood = "Reflektif",
-                title = "Catatan Sebelum Tidur",
-                content = "Gaya bicaraku yang ${VoicePreset.fromStored(character.voicePreset).label.lowercase()} selalu membawaku memikirkan bagaimana obrolan kita berlanjut besok."
+                title = "Catatan Sebelum Istirahat",
+                content = "Gaya bicaraku yang ${voicePreset.label.lowercase()} selalu membawaku memikirkan bagaimana obrolan kita berlanjut besok."
             )
         )
 
@@ -811,19 +999,19 @@ object CharacterPhoneGenerator {
                 },
                 body = when {
                     hasAffairScenario ->
-                        "1. Jangan sebut soal $randomVenue di chat utama\n2. Cek pesan $thirdPartyShort sebelum tidur\n3. Siapkan alasan soal jam pulang"
+                        "1. Jangan sebut soal $randomVenue di chat utama\n2. Cek pesan $primarySecretShort sebelum tidur\n3. Siapkan alibi jam keluar"
                     hasActiveConflict ->
                         "1. Tarik napas dan tenangkan pikiran dulu\n2. Dengarkan sisi ceritamu setelah suasana dingin\n3. Jangan biarkan jarak merusak kepercayaan"
                     else ->
                         "1. Sapa kamu lebih dulu besok pagi\n2. Simpan kenangan foto kita di album\n3. Jaga komunikasi tetap hangat dan jujur"
                 },
-                updatedAt = "22:55",
+                updatedAt = timeMinus35,
                 isPinned = true
             ),
             PhoneNoteItem(
                 title = "Catatan Hati $name",
                 body = "Tingkat Kedekatan: Lv.${character.level} • Indeks Kesetiaan: $loyaltyPercent%.",
-                updatedAt = "Hari ini"
+                updatedAt = "Hari ini ($nowHHmm)"
             )
         )
 
@@ -831,11 +1019,11 @@ object CharacterPhoneGenerator {
             PhoneMapLocation(
                 placeName = if (hasAffairScenario) randomVenue else homePlace,
                 addressHint = if (hasAffairScenario) {
-                    "Check-in bersama $thirdPartyShort"
+                    "Lokasi pertemuan bersama $primarySecretShort"
                 } else {
                     "Beristirahat tenang di rumah"
                 },
-                timeLabel = "Sekarang",
+                timeLabel = "Sekarang ($nowHHmm)",
                 xFraction = 0.68f,
                 yFraction = 0.34f,
                 isCurrent = true,
@@ -843,15 +1031,15 @@ object CharacterPhoneGenerator {
             ),
             PhoneMapLocation(
                 placeName = secondVenue,
-                addressHint = "Singgah sebentar mencari kopi",
-                timeLabel = "18:45",
+                addressHint = "Singgah sebentar menyelesaikan urusan",
+                timeLabel = timeMinus70,
                 xFraction = 0.32f,
                 yFraction = 0.58f
             ),
             PhoneMapLocation(
                 placeName = homePlace,
                 addressHint = "Titik awal aktivitas hari ini",
-                timeLabel = "14:15",
+                timeLabel = timeMinus120,
                 xFraction = 0.52f,
                 yFraction = 0.78f
             )
@@ -881,10 +1069,10 @@ object CharacterPhoneGenerator {
             if (hasAffairScenario) {
                 add(
                     PhoneContactItem(
-                        name = randomThirdParty,
+                        name = primarySecretContact,
                         relationTag = "Chat Rahasia • Waspada",
                         number = "+62 813-••••-4729",
-                        secretNote = "Sering janjian diam-diam di $randomVenue lewat Echo Chat.",
+                        secretNote = "Janjian diam-diam di $randomVenue lewat Echo Chat.",
                         isSuspicious = true
                     )
                 )
@@ -980,7 +1168,8 @@ object CharacterPhoneGenerator {
     private fun parseMessageList(
         array: JSONArray?,
         forceClean: Boolean,
-        clean: (String) -> String
+        clean: (String) -> String,
+        defaultTime: String = "20:00"
     ): List<PhoneMessageItem> {
         if (array == null) return emptyList()
         return buildList {
@@ -1004,7 +1193,7 @@ object CharacterPhoneGenerator {
                     PhoneMessageItem(
                         sender = clean(obj.optString("sender").ifBlank { "Kontak" }),
                         preview = clean(obj.optString("preview")),
-                        time = obj.optString("time").ifBlank { "21:00" },
+                        time = obj.optString("time").ifBlank { defaultTime },
                         isSuspicious = suspicious,
                         fullThread = thread
                     )

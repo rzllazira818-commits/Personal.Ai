@@ -60,13 +60,15 @@ class CharacterPhoneViewModel(
         repository.observeGachaPool(characterId),
         repository.observeCharacterPhoneEconomy(characterId)
     ) { character, messages, unlockedCards, poolCards, economy ->
+        val virtualNow = VirtualClockHelper.computeVirtualNowMs(economy?.virtualClockOffsetMs ?: 0L)
         val phoneData = character?.let {
             CharacterPhoneGenerator.fromStoredOrFallback(
                 character = it,
                 messages = messages,
                 unlockedCards = unlockedCards,
                 poolCards = poolCards,
-                economyLoyaltyDelta = economy?.loyaltyModifier ?: 0
+                economyLoyaltyDelta = economy?.loyaltyModifier ?: 0,
+                virtualNowMs = virtualNow
             )
         }
         Triple(character, phoneData, economy)

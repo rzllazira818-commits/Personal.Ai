@@ -19,12 +19,26 @@ data class PhoneAppointmentItem(
     val targetMinute: Int,
     val targetEpochMs: Long,
     val topic: String,
+    val durationMinutes: Int = 90,
+    val alibiReason: String = "",
     val isSecretEcho: Boolean = false,
     val isResolved: Boolean = false,
     val triggeredInChat: Boolean = false
 ) {
     val targetTimeLabel: String
         get() = String.format(Locale.US, "%02d:%02d", targetHour.coerceIn(0, 23), targetMinute.coerceIn(0, 59))
+
+    val endEpochMs: Long
+        get() = targetEpochMs + (durationMinutes * 60_000L)
+
+    fun isOngoingAt(virtualNowMs: Long): Boolean =
+        !isResolved && virtualNowMs in targetEpochMs until endEpochMs
+
+    fun isPastAt(virtualNowMs: Long): Boolean =
+        virtualNowMs >= endEpochMs
+
+    fun isUpcomingAt(virtualNowMs: Long): Boolean =
+        !isResolved && virtualNowMs < targetEpochMs
 }
 
 data class PhoneSyncEligibility(
@@ -251,6 +265,8 @@ object PhoneAppointmentStorage {
                         targetMinute = obj.optInt("targetMinute", 0),
                         targetEpochMs = obj.optLong("targetEpochMs", 0L),
                         topic = obj.optString("topic"),
+                        durationMinutes = obj.optInt("durationMinutes", 90),
+                        alibiReason = obj.optString("alibiReason"),
                         isSecretEcho = obj.optBoolean("isSecretEcho", false),
                         isResolved = obj.optBoolean("isResolved", false),
                         triggeredInChat = obj.optBoolean("triggeredInChat", false)
@@ -272,6 +288,8 @@ object PhoneAppointmentStorage {
                     put("targetMinute", item.targetMinute)
                     put("targetEpochMs", item.targetEpochMs)
                     put("topic", item.topic)
+                    put("durationMinutes", item.durationMinutes)
+                    put("alibiReason", item.alibiReason)
                     put("isSecretEcho", item.isSecretEcho)
                     put("isResolved", item.isResolved)
                     put("triggeredInChat", item.triggeredInChat)
@@ -296,7 +314,7 @@ object PhoneAppointmentStorage {
     ): List<PhoneAppointmentItem> {
         val result = existing.toMutableList()
         val appointmentKeywords = listOf(
-            "janji", "ketemu", "mampir", "datang", "tunggu", "jemput", "makan", "ngopi", "ke sana"
+            "janji", "ketemu", "mampir", "datang", "tunggu", "jemput", "makan", "ngopi", "ke sana", "pameran", "reservasi", "nonton"
         )
 
         fun tryAddFromMessages(items: List<PhoneMessageItem>, isSecret: Boolean) {
@@ -306,9 +324,18 @@ object PhoneAppointmentStorage {
                 val looksLikePromise = appointmentKeywords.any { lower.contains(it) } || (isSecret && msg.isSuspicious)
                 if (!looksLikePromise) return@forEach
 
-                val extractedHm = extractHourMinute(fullBody) ?: extractHourMinute(msg.time) ?: return@forEach
+                // Only extract appointment if text actually mentions an explicit time
+                val extractedHm = extractHourMinute(fullBody) ?: return@forEach
                 val (hour, minute) = extractedHm
-                val partner = msg.sender.ifBlank { characterName }
+                val rawPartner = msg.sender.ifBlank { characterName }
+                val cleanPartner = rawPartner
+                    .replace("(Terkunci)", "")
+                    .replace("(Echo)", "")
+                    .replace("(Arsip Pribadi)", "")
+                    .replace("(Rencana Kejutan)", "")
+                    .trim()
+                val partner = cleanPartner.ifBlank { "Kontak" }
+
                 val alreadyExists = result.any {
                     it.partnerName.equals(partner, ignoreCase = true) &&
                         it.targetHour == hour &&
@@ -327,6 +354,10 @@ object PhoneAppointmentStorage {
                         phoneData.mapLocations.firstOrNull { it.isSuspicious }?.placeName.orEmpty()
                     } else ""
 
+                    val alibi = if (isSecret) {
+                        CharacterPhoneGenerator.computeAlibiForTime(hour, venueHint.ifBlank { "tempat pertemuan" })
+                    } else ""
+
                     result.add(
                         PhoneAppointmentItem(
                             partnerName = partner,
@@ -335,6 +366,8 @@ object PhoneAppointmentStorage {
                             targetMinute = minute,
                             targetEpochMs = targetEpoch,
                             topic = msg.preview.take(120),
+                            durationMinutes = 90,
+                            alibiReason = alibi,
                             isSecretEcho = isSecret,
                             isResolved = false,
                             triggeredInChat = false
@@ -354,8 +387,22 @@ object PhoneAppointmentStorage {
         virtualNowMs: Long
     ): List<PhoneAppointmentItem> {
         return appointments.filter { appt ->
-            !appt.isResolved && virtualNowMs >= appt.targetEpochMs
+            !appt.isResolved && virtualNowMs >= appt.targetEpochMs && virtualNowMs < appt.endEpochMs
         }
+    }
+
+    fun findOngoingAppointments(
+        appointments: List<PhoneAppointmentItem>,
+        virtualNowMs: Long
+    ): List<PhoneAppointmentItem> {
+        return appointments.filter { it.isOngoingAt(virtualNowMs) }
+    }
+
+    fun findCompletedAppointments(
+        appointments: List<PhoneAppointmentItem>,
+        virtualNowMs: Long
+    ): List<PhoneAppointmentItem> {
+        return appointments.filter { !it.isResolved && it.isPastAt(virtualNowMs) }
     }
 }
 
@@ -380,6 +427,7 @@ object ChatPhoneBridgeHelper {
             loyaltyPercent = loyaltyProfile.percent,
             isAbsolutelyLoyal = loyaltyProfile.isAbsolutelyLoyal
         )
+        val ongoingAppointments = PhoneAppointmentStorage.findOngoingAppointments(appointments, virtualNowMs)
         val dueAppointments = PhoneAppointmentStorage.findDueAppointments(appointments, virtualNowMs)
         val upcomingAppointments = appointments.filter { !it.isResolved && virtualNowMs < it.targetEpochMs }
 
@@ -397,6 +445,9 @@ object ChatPhoneBridgeHelper {
                     ""
                 }
                 appendLine("[STATUS KEBERSAMAAN]: KARAKTER SEDANG SENDIRI / DITINGGAL SEMENTARA ($reason).$workStreakHint Gambarkan suasana jarak jauh atau aktivitasmu sendiri secara alami tanpa menghapus atau menulis ulang pesan sebelumnya.")
+                if (reason.lowercase().contains("tidur")) {
+                    appendLine("[KONDISI PENGGUNA]: PENGGUNA SEDANG TIDUR/BERISTIRAHAT. Pengguna tidak bisa diajak bicara langsung atau merespons dialog di dalam adegan sampai bangun. Karakter hanya bisa berbisik lembut, memandangi pengguna tidur, mengirim pesan pelan, atau beraktivitas sendiri secara diam-diam tanpa ada balasan langsung dari pengguna.")
+                }
             } else {
                 appendLine("[STATUS KEBERSAMAAN]: Pengguna sedang bersama / dekat dengan ${character.name} di dalam adegan.")
             }
@@ -404,12 +455,23 @@ object ChatPhoneBridgeHelper {
             appendLine("[TINGKAT KESETIAAN & GAYA BICARA (${loyaltyProfile.percent}%)]: $tierDirective")
             appendLine(loyaltyBehaviorRule)
 
+            if (ongoingAppointments.isNotEmpty()) {
+                val ongoing = ongoingAppointments.first()
+                val venueStr = if (ongoing.venue.isNotBlank()) " di ${ongoing.venue}" else ""
+                val alibiStr = if (ongoing.alibiReason.isNotBlank()) " (Alibi/alasan ke pengguna: \"${ongoing.alibiReason}\")" else ""
+                val endHHmm = VirtualClockHelper.formatTimeHHmm(ongoing.endEpochMs)
+                appendLine("[STATUS KEBERADAAN KARAKTER SAAT INI ($timeHHmm WIB)]:")
+                appendLine("- Karakter saat ini SEDANG BERADA DI LUAR$venueStr untuk urusan/janjinya yang dimulai jam ${ongoing.targetTimeLabel} (berlangsung hingga $endHHmm WIB).$alibiStr")
+                appendLine("- ATURAN CEGAH PULANG PREMATUR: Jam virtual saat ini ($timeHHmm) MASIH DALAM WAKTU KEGIATAN TERSEBUT. Karakter DILARANG KERAS tiba-tiba sudah berada di rumah/kamar seolah-olah sudah selesai, kecuali pengguna sengaja memajukan jam virtual melewati $endHHmm WIB!")
+            }
+
             if (dueAppointments.isNotEmpty()) {
                 appendLine("[JANJI / AGENDA YANG WAKTUNYA SUDAH TIBA SAAT INI ($timeHHmm WIB)]:")
                 dueAppointments.forEach { appt ->
                     val kind = if (appt.isSecretEcho) "Echo Chat" else "Pesan"
                     val place = if (appt.venue.isNotBlank()) " di ${appt.venue}" else ""
-                    appendLine("- ($kind jam ${appt.targetTimeLabel}) Dengan ${appt.partnerName}$place: \"${appt.topic}\". -> WAJIB disinggung atau direspons di obrolan sekarang (misalnya bilang mau berangkat ke tempat itu, ada tamu/teman yang mau ke sini, atau menagih janji sesuai sifat & kesetiaanmu)!")
+                    val alibiHint = if (appt.isSecretEcho && appt.alibiReason.isNotBlank()) " (Gunakan alibi: \"${appt.alibiReason}\")" else ""
+                    appendLine("- ($kind jam ${appt.targetTimeLabel}) Dengan ${appt.partnerName}$place: \"${appt.topic}\".$alibiHint -> WAJIB disinggung atau direspons di obrolan sekarang (misalnya pamit mau berangkat, ada tamu/teman yang mau ke sini, atau menagih janji sesuai sifat & kesetiaanmu)!")
                 }
             }
             if (upcomingAppointments.isNotEmpty()) {
@@ -446,7 +508,9 @@ object ChatPhoneBridgeHelper {
         userText: String,
         modelText: String,
         virtualNowMs: Long,
-        loyaltyProfile: LoyaltyProfile
+        loyaltyProfile: LoyaltyProfile,
+        characterId: String = "",
+        voicePreset: com.example.data.local.VoicePreset = com.example.data.local.VoicePreset.MANJA_LEMBUT
     ): Pair<Boolean, PhoneMessageItem?> {
         val combined = "$userText $modelText".lowercase()
         val timeHHmm = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
@@ -472,16 +536,17 @@ object ChatPhoneBridgeHelper {
             .ifBlank { userText.trim() }
             .take(120)
 
-        val isSecret = !loyaltyProfile.isAbsolutelyLoyal &&
-            (combined.contains("echo") || combined.contains("rahasia") ||
-                combined.contains("alibi") || (hasAppointmentCue && loyaltyProfile.percent < 50))
+        // Secret Echo message is only triggered if explicitly referring to Echo / secret third-party
+        val isExplicitSecretCue = combined.contains("echo") || combined.contains("chat rahasia") || combined.contains("pesan rahasia")
+        val isSecret = !loyaltyProfile.isAbsolutelyLoyal && loyaltyProfile.allowCheatingScenario && isExplicitSecretCue
 
-        val thirdParty = if (isSecret) {
-            CharacterPhoneGenerator.pickRandomThirdParty(characterName)
+        val partner = if (isSecret) {
+            val contact = CharacterPhoneGenerator.getPrimarySecretContact(characterId, characterName, voicePreset)
+            contact.substringBefore(" (")
         } else {
-            "Kamu / Catatan Obrolan"
+            "Kamu"
         }
-        val senderShort = thirdParty.substringBefore(" (")
+
         val previewText = if (hasAppointmentCue) {
             "Agenda jam $targetTimeText: $cleanExcerpt"
         } else {
@@ -489,10 +554,10 @@ object ChatPhoneBridgeHelper {
         }
 
         val item = PhoneMessageItem(
-            sender = if (isSecret) "$senderShort (Echo)" else "Obrolan Utama",
+            sender = if (isSecret) "$partner (Echo)" else "Kamu (Chat Utama)",
             preview = previewText,
             time = timeHHmm,
-            isSuspicious = isSecret && loyaltyProfile.allowCheatingScenario,
+            isSuspicious = isSecret,
             fullThread = buildList {
                 if (userText.isNotBlank()) add("Kamu" to userText.take(140))
                 if (modelText.isNotBlank()) add(characterName to modelText.take(180))
