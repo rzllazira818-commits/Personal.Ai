@@ -45,11 +45,19 @@ import com.example.ui.phone.BankLoanRecord
 import com.example.ui.phone.CharacterPhoneEconomyEngine
 import com.example.ui.phone.CharacterPhoneEconomyState
 import com.example.ui.phone.CharacterPhoneGenerator
+import com.example.ui.phone.ChatPhoneBridgeHelper
 import com.example.ui.phone.EconomyTransactionItem
 import com.example.ui.phone.InventoryGiftItem
 import com.example.ui.phone.JointTransferAction
+import com.example.ui.phone.LeftAloneDetector
+import com.example.ui.phone.LoyaltyTierPolicy
+import com.example.ui.phone.PhoneAppointmentItem
+import com.example.ui.phone.PhoneAppointmentStorage
 import com.example.ui.phone.PhoneLoyaltyAction
+import com.example.ui.phone.PhoneSyncEligibility
+import com.example.ui.phone.PhoneSyncPolicy
 import com.example.ui.phone.ShopItemCategory
+import com.example.ui.phone.VirtualClockHelper
 import java.io.File
 import java.util.Locale
 import java.util.UUID
@@ -66,6 +74,10 @@ import kotlinx.coroutines.sync.withLock
 
 class MissingAiAccessKeyException :
     IllegalStateException("Kode Akses AI Pribadi belum diatur. Ambil kode gratis di Google AI Studio lalu tempel di Pengaturan.")
+
+class PhoneSyncRequiresDiamondsException(
+    val eligibility: PhoneSyncEligibility
+) : IllegalStateException(eligibility.reasonMessage)
 
 data class CharacterSummary(
     val character: CharacterEntity,
@@ -381,22 +393,24 @@ class PersonaRepository(
         )
         settingsDataStore.recordDailyChatMessage()
 
-        val outcome = awardAffinityExp(character, now)
+        updateLeftAloneFromUserTextLocked(characterId, cleanText)
+        val freshCharacter = characterDao.getCharacterByIdOnce(characterId) ?: character
+        val outcome = awardAffinityExp(freshCharacter, now)
 
         val rawHistory = chatMessageDao.getMessagesForCharacterOnce(characterId)
         val turnInputs = buildChatTurnInputs(rawHistory)
-        val memoryBlock = buildMemoryBlockForCharacter(character.id, character.name)
-        val livePhoneSummary = buildLivePhoneAndEconomyContext(character)
+        val memoryBlock = buildMemoryBlockForCharacter(freshCharacter.id, freshCharacter.name)
+        val livePhoneSummary = buildLivePhoneAndEconomyContext(freshCharacter)
 
         val replyResult = geminiApiService.sendConversation(
             apiKey = settings.apiKey,
             model = settings.modelName,
-            systemPrompt = character.systemPrompt,
+            systemPrompt = freshCharacter.systemPrompt,
             messages = turnInputs,
             temperature = settings.temperature,
             replyStyle = settings.replyStyle,
-            voicePreset = VoicePreset.fromStored(character.voicePreset),
-            voiceStyleDescription = character.voiceStyleDescription,
+            voicePreset = VoicePreset.fromStored(freshCharacter.voicePreset),
+            voiceStyleDescription = freshCharacter.voiceStyleDescription,
             adultModeEnabled = settings.adultModeEnabled,
             phoneContextSummary = livePhoneSummary,
             memoryContext = memoryBlock
@@ -416,11 +430,17 @@ class PersonaRepository(
                 )
                 characterDao.touchCharacter(characterId, replyTime)
                 extractAndSaveMemoryTurn(
-                    character = character,
+                    character = freshCharacter,
                     userName = settings.userName,
                     userText = cleanText,
                     modelText = replyText
                 )
+                bridgeMainChatTurnToPhoneLocked(
+                    characterId = characterId,
+                    userText = cleanText,
+                    modelText = replyText
+                )
+                clearPendingWorkReturnNoteLocked(characterId)
                 Result.success(outcome)
             },
             onFailure = { err ->
@@ -444,37 +464,65 @@ class PersonaRepository(
             }
         }
 
+        val stateSnapshot = phoneEconomyMutex.withLock {
+            getOrCreateEconomyStateLocked(characterId).second
+        }
+        val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(stateSnapshot.virtualClockOffsetMs)
+        val timeHHmm = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+        val dueAppointments = PhoneAppointmentStorage.findDueAppointments(
+            stateSnapshot.pendingAppointments,
+            virtualNowMs
+        )
+        val dueHint = dueAppointments.firstOrNull()?.let { appt ->
+            val place = if (appt.venue.isNotBlank()) " di ${appt.venue}" else ""
+            " Saat ini waktu janji (${appt.targetTimeLabel}) dengan ${appt.partnerName}$place tentang \"${appt.topic}\" SUDAH TIBA; singgung atau respons agenda ini secara alami sesuai sifat & kesetiaanmu!"
+        }.orEmpty()
+        val leftAloneHint = if (stateSnapshot.isLeftAlone) {
+            " Karakter saat ini sedang sendiri/ditinggal sementara (${stateSnapshot.leftAloneReason.ifBlank { "tanpa pengguna di dekatnya" }})."
+        } else {
+            ""
+        }
+        val workReturnHint = if (stateSnapshot.pendingWorkReturnNote.isNotBlank()) {
+            " MOMEN KEPULANGAN KERJA: ${stateSnapshot.pendingWorkReturnNote}. Sambut dan respons kepulangan pengguna secara alami sesuai sifat dan kesetiaanmu."
+        } else {
+            ""
+        }
+        val noMetaTail = " Wajib perlakukan pukul $timeHHmm WIB sebagai waktu alami cerita tanpa pernah menyadari pengguna mengubah jam, membuka HP, menekan tombol kerja di HP, atau menekan sinkronkan."
+
         val rawHistory = chatMessageDao.getMessagesForCharacterOnce(characterId)
         val continuationPrompt = if (settings.adultModeEnabled) {
             if (isAutoProactive) {
-                "Mode 18+ aktif. Pengguna diam sejenak—kirim 1 pesan lanjutan bernuansa romansa dewasa yang hangat, intim, dan sedikit menggoda sambil menyambung percakapan terakhir (jangan ulangi kalimat sebelumnya). Gunakan *aksi* kedekatan yang ekspresif."
+                "Mode 18+ aktif (pukul $timeHHmm WIB).$leftAloneHint$workReturnHint$dueHint Pengguna diam sejenak—kirim 1 pesan lanjutan bernuansa romansa dewasa yang hangat, intim, dan sedikit menggoda sambil menyambung percakapan terakhir (jangan ulangi kalimat sebelumnya). Gunakan *aksi* kedekatan yang ekspresif.$noMetaTail"
             } else {
-                "Mode 18+ aktif. Lanjutkan narasi atau obrolanmu dengan nuansa romansa dewasa yang lebih intim, ekspresif, dan matang sambil menyambung adegan terakhir tanpa mengulang kalimat sebelumnya."
+                "Mode 18+ aktif (pukul $timeHHmm WIB).$leftAloneHint$workReturnHint$dueHint Lanjutkan narasi atau obrolanmu dengan nuansa romansa dewasa yang lebih intim, ekspresif, dan matang sambil menyambung adegan terakhir tanpa mengulang kalimat sebelumnya.$noMetaTail"
             }
         } else {
             if (isAutoProactive) {
-                "Mode Standar aktif. Pengguna belum membalas beberapa saat—kirim 1 pesan lanjutan yang ringan, ramah, santai, dan menyambung obrolan terakhir (jangan ulangi kalimat yang sama)."
+                "Mode Standar aktif (pukul $timeHHmm WIB).$leftAloneHint$workReturnHint$dueHint Pengguna belum membalas beberapa saat—kirim 1 pesan lanjutan yang ringan, ramah, santai, dan menyambung obrolan terakhir (jangan ulangi kalimat yang sama).$noMetaTail"
             } else {
-                "Mode Standar aktif. Lanjutkan narasi atau obrolanmu dengan gaya ringan, ramah, dan umum secara natural tanpa mengulang kalimat sebelumnya."
+                "Mode Standar aktif (pukul $timeHHmm WIB).$leftAloneHint$workReturnHint$dueHint Lanjutkan narasi atau obrolanmu dengan gaya ringan, ramah, dan umum secara natural tanpa mengulang kalimat sebelumnya.$noMetaTail"
             }
         }
 
+        val livePhoneSummary = buildLivePhoneAndEconomyContext(character)
         val aiReply = if (settings.apiKey.isNotBlank()) {
             val baseTurns = buildChatTurnInputs(rawHistory)
             val augmentedTurns = baseTurns + ChatTurnInput(
                 role = "user",
-                text = if (isAutoProactive) {
-                    if (settings.adultModeEnabled) {
-                        "(Pengguna masih terdiam menatapmu dalam suasana yang hangat dan intim. Lanjutkan inisiatifmu.)"
-                    } else {
-                        "(Pengguna masih terdiam sejenak. Lanjutkan obrolan santai dengan ramah.)"
-                    }
-                } else {
-                    "(Lanjutkan narasi atau kalimatmu berikutnya secara alami.)"
+                text = when {
+                    stateSnapshot.pendingWorkReturnNote.isNotBlank() ->
+                        "(Sekarang pukul $timeHHmm WIB. Aku baru saja pulang kerja dan menemuimu lagi.)"
+                    isAutoProactive ->
+                        if (settings.adultModeEnabled) {
+                            "(Sekarang pukul $timeHHmm WIB. Pengguna masih terdiam menatapmu dalam suasana yang hangat dan intim. Lanjutkan inisiatifmu.)"
+                        } else {
+                            "(Sekarang pukul $timeHHmm WIB. Pengguna masih terdiam sejenak. Lanjutkan obrolan santai dengan ramah.)"
+                        }
+                    else ->
+                        "(Sekarang pukul $timeHHmm WIB. Lanjutkan narasi atau kalimatmu berikutnya secara alami sesuai kondisi terkini.)"
                 }
             )
             val memoryBlock = buildMemoryBlockForCharacter(character.id, character.name)
-            val livePhoneSummary = buildLivePhoneAndEconomyContext(character)
             geminiApiService.sendConversation(
                 apiKey = settings.apiKey,
                 model = settings.modelName,
@@ -499,7 +547,11 @@ class PersonaRepository(
                 replyStyle = settings.replyStyle,
                 recentMessages = rawHistory,
                 isAutoProactive = isAutoProactive,
-                adultModeEnabled = settings.adultModeEnabled
+                adultModeEnabled = settings.adultModeEnabled,
+                virtualNowMs = virtualNowMs,
+                isLeftAlone = stateSnapshot.isLeftAlone,
+                dueAppointment = dueAppointments.firstOrNull(),
+                pendingWorkReturnNote = stateSnapshot.pendingWorkReturnNote
             )
 
         val now = System.currentTimeMillis()
@@ -513,8 +565,35 @@ class PersonaRepository(
             )
         )
         characterDao.touchCharacter(characterId, now)
+        bridgeMainChatTurnToPhoneLocked(
+            characterId = characterId,
+            userText = "",
+            modelText = finalContent
+        )
+        if (stateSnapshot.pendingWorkReturnNote.isNotBlank()) {
+            clearPendingWorkReturnNoteLocked(characterId)
+        }
         val outcome = if (!isAutoProactive) awardAffinityExp(character, now) else SendReplyOutcome()
         return Result.success(outcome)
+    }
+
+    suspend fun returnFromWorkAndContinueReply(characterId: String): Result<SendReplyOutcome> {
+        phoneEconomyMutex.withLock {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            if (state.consecutiveWorkShiftsWithoutChat > 0) {
+                val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(state.virtualClockOffsetMs)
+                val returnNote = buildWorkReturnNote(state, virtualNowMs)
+                val updated = state.copy(
+                    isLeftAlone = false,
+                    leftAloneReason = "",
+                    consecutiveWorkShiftsWithoutChat = 0,
+                    lastWorkShiftTitle = "",
+                    pendingWorkReturnNote = returnNote
+                )
+                saveEconomyStateAndSummary(character, updated)
+            }
+        }
+        return continueCharacterReply(characterId = characterId, isAutoProactive = false)
     }
 
     suspend fun regenerateLastCharacterReply(characterId: String): Result<Unit> {
@@ -822,6 +901,7 @@ class PersonaRepository(
         if (rawHistory.isEmpty()) return Result.success(Unit)
         val turnInputs = buildChatTurnInputs(rawHistory)
         val memoryBlock = buildMemoryBlockForCharacter(character.id, character.name)
+        val livePhoneSummary = buildLivePhoneAndEconomyContext(character)
 
         val replyResult = geminiApiService.sendConversation(
             apiKey = settings.apiKey,
@@ -833,7 +913,7 @@ class PersonaRepository(
             voicePreset = VoicePreset.fromStored(character.voicePreset),
             voiceStyleDescription = character.voiceStyleDescription,
             adultModeEnabled = settings.adultModeEnabled,
-            phoneContextSummary = character.phoneSummary,
+            phoneContextSummary = livePhoneSummary,
             memoryContext = memoryBlock
         )
 
@@ -856,22 +936,137 @@ class PersonaRepository(
         )
     }
 
-    suspend fun syncCharacterPhoneWithAi(characterId: String): Result<Unit> {
-        val character = characterDao.getCharacterByIdOnce(characterId)
-            ?: return Result.failure(IllegalStateException("Karakter tidak ditemukan."))
+    suspend fun ensurePhoneInitializedForView(characterId: String) = phoneEconomyMutex.withLock {
+        runCatching {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
+            val unlockedCards = gachaCardDao.getCardsForCharacterOnce(characterId)
+            val poolCards = gachaPoolCardDao.getPoolForCharacterOnce(characterId)
+            val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(state.virtualClockOffsetMs)
+            val loyaltyProfile = CharacterPhoneGenerator.computeLoyaltyProfile(
+                character = character,
+                messages = messages,
+                economyLoyaltyDelta = state.loyaltyModifier
+            )
+
+            val phoneData = if (!character.phoneStateJson.isNullOrBlank()) {
+                CharacterPhoneGenerator.fromStoredOrFallback(
+                    character = character,
+                    messages = messages,
+                    unlockedCards = unlockedCards,
+                    poolCards = poolCards,
+                    economyLoyaltyDelta = state.loyaltyModifier
+                )
+            } else {
+                CharacterPhoneGenerator.generateDynamicFallback(
+                    character = character,
+                    messages = messages,
+                    unlockedCards = unlockedCards,
+                    poolCards = poolCards,
+                    loyaltyProfile = loyaltyProfile,
+                    virtualNowMs = virtualNowMs,
+                    isLeftAlone = state.isLeftAlone,
+                    leftAloneReason = state.leftAloneReason
+                )
+            }
+
+            val mergedAppointments = PhoneAppointmentStorage.mergePersistentAppointments(
+                existing = state.pendingAppointments,
+                phoneData = phoneData,
+                virtualNowMs = virtualNowMs,
+                characterName = character.name
+            )
+            val updatedState = if (mergedAppointments != state.pendingAppointments) {
+                state.copy(pendingAppointments = mergedAppointments).also {
+                    characterPhoneEconomyDao.upsertEconomy(CharacterPhoneEconomyEngine.toEntity(it))
+                }
+            } else {
+                state
+            }
+
+            if (character.phoneStateJson.isNullOrBlank()) {
+                val summary = CharacterPhoneGenerator.buildSummaryFromPhoneData(phoneData)
+                val initialJson = CharacterPhoneGenerator.toJsonString(phoneData, summary)
+                val refreshedChar = character.copy(
+                    phoneStateJson = initialJson,
+                    phoneSummary = summary
+                )
+                saveEconomyStateAndSummary(refreshedChar, updatedState)
+            }
+        }
+    }
+
+    suspend fun syncCharacterPhoneWithAi(
+        characterId: String,
+        forceWithDiamonds: Boolean = false
+    ): Result<String> {
+        val settings = settingsDataStore.getSettingsOnce()
+        if (settings.apiKey.isBlank()) {
+            return Result.failure(MissingAiAccessKeyException())
+        }
+
+        val now = System.currentTimeMillis()
+        val (character, stateSnapshot) = phoneEconomyMutex.withLock {
+            getOrCreateEconomyStateLocked(characterId)
+        }
+        val eligibility = PhoneSyncPolicy.evaluate(
+            lastPhoneSyncAt = stateSnapshot.lastPhoneSyncAt,
+            dailyCouponsRemaining = settings.dailyPhoneSyncCouponsRemaining,
+            nowMs = now
+        )
+        if (!eligibility.canSyncFree && !forceWithDiamonds) {
+            return Result.failure(PhoneSyncRequiresDiamondsException(eligibility))
+        }
+
+        val usedPaidDiamonds = !eligibility.canSyncFree && forceWithDiamonds
+        if (usedPaidDiamonds) {
+            val spendRes = spendDiamondsAuthoritative(
+                amount = DiamondEconomy.COST_FORCE_PHONE_SYNC,
+                itemKey = null,
+                actionLabel = "Sinkronkan HP ${character.name}"
+            )
+            if (spendRes.isFailure) {
+                return Result.failure(spendRes.exceptionOrNull()!!)
+            }
+        }
+
         val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
         val unlockedCards = gachaCardDao.getCardsForCharacterOnce(characterId)
         val poolCards = gachaPoolCardDao.getPoolForCharacterOnce(characterId)
-        val settings = settingsDataStore.getSettingsOnce()
-
-        val economyEntity = characterPhoneEconomyDao.getEconomyOnce(characterId)
         val loyaltyProfile = CharacterPhoneGenerator.computeLoyaltyProfile(
             character = character,
             messages = messages,
-            economyLoyaltyDelta = economyEntity?.loyaltyModifier ?: 0
+            economyLoyaltyDelta = stateSnapshot.loyaltyModifier
         )
-        val randomThirdParty = CharacterPhoneGenerator.pickRandomThirdParty(character.name)
-        val randomVenue = CharacterPhoneGenerator.pickRandomVenue()
+        val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(stateSnapshot.virtualClockOffsetMs, now)
+        val virtualTimeLabel = "${VirtualClockHelper.formatTimeHHmm(virtualNowMs)} WIB (${VirtualClockHelper.getTimeOfDayLabel(virtualNowMs)})"
+        val (tierDirective, loyaltyRule) = LoyaltyTierPolicy.tierLabelAndDirective(
+            loyaltyPercent = loyaltyProfile.percent,
+            isAbsolutelyLoyal = loyaltyProfile.isAbsolutelyLoyal
+        )
+        val existingPhoneData = if (!character.phoneStateJson.isNullOrBlank()) {
+            CharacterPhoneGenerator.fromStoredOrFallback(
+                character = character,
+                messages = messages,
+                unlockedCards = unlockedCards,
+                poolCards = poolCards,
+                economyLoyaltyDelta = stateSnapshot.loyaltyModifier
+            )
+        } else {
+            null
+        }
+        val pendingAppointmentsHint = stateSnapshot.pendingAppointments
+            .filter { !it.isResolved }
+            .joinToString("\n") { appt ->
+                val kind = if (appt.isSecretEcho) "Echo Chat" else "Pesan"
+                val place = if (appt.venue.isNotBlank()) " di ${appt.venue}" else ""
+                "- ($kind ${appt.targetTimeLabel}) dengan ${appt.partnerName}$place: ${appt.topic}"
+            }
+        val existingHistoryHint = existingPhoneData?.let { existing ->
+            val reg = existing.regularMessages.takeLast(3).joinToString(" | ") { "${it.time} ${it.sender}: ${it.preview}" }
+            val echo = existing.echoSecretChats.takeLast(3).joinToString(" | ") { "${it.time} ${it.sender}: ${it.preview}" }
+            "Pesan ada: [$reg]; Echo ada: [$echo]"
+        }.orEmpty()
 
         val aiResult = geminiApiService.generateCharacterPhoneJson(
             apiKey = settings.apiKey,
@@ -883,65 +1078,89 @@ class PersonaRepository(
             loyaltyPercent = loyaltyProfile.percent,
             isAbsolutelyLoyal = loyaltyProfile.isAbsolutelyLoyal,
             allowCheatingScenario = loyaltyProfile.allowCheatingScenario,
-            randomThirdPartySeed = randomThirdParty,
-            randomVenueSeed = randomVenue,
-            recentMessages = messages
+            randomThirdPartySeed = CharacterPhoneGenerator.pickRandomThirdParty(character.name),
+            randomVenueSeed = CharacterPhoneGenerator.pickRandomVenue(),
+            recentMessages = messages,
+            virtualTimeLabel = virtualTimeLabel,
+            isLeftAlone = stateSnapshot.isLeftAlone,
+            leftAloneReason = stateSnapshot.leftAloneReason,
+            loyaltyBehaviorDirective = "$tierDirective | $loyaltyRule",
+            pendingAppointmentsHint = pendingAppointmentsHint,
+            existingHistoryHint = existingHistoryHint
         )
 
-        return aiResult.fold(
-            onSuccess = { rawJson ->
-                val parsed = CharacterPhoneGenerator.parseAiPhoneJson(
-                    rawJson = rawJson,
-                    character = character,
-                    unlockedCards = unlockedCards,
-                    poolCards = poolCards,
-                    loyaltyProfile = loyaltyProfile
-                )
-                if (parsed != null) {
-                    val (_, summary) = parsed
-                    characterDao.updatePhoneSyncState(
-                        id = characterId,
-                        phoneStateJson = rawJson,
-                        phoneSummary = summary,
-                        updatedAt = System.currentTimeMillis()
-                    )
-                    Result.success(Unit)
-                } else {
-                    val fallbackData = CharacterPhoneGenerator.generateDynamicFallback(
-                        character = character,
-                        messages = messages,
-                        unlockedCards = unlockedCards,
-                        poolCards = poolCards,
-                        loyaltyProfile = loyaltyProfile
-                    )
-                    val fallbackSummary = CharacterPhoneGenerator.buildSummaryFromPhoneData(fallbackData)
-                    characterDao.updatePhoneSyncState(
-                        id = characterId,
-                        phoneStateJson = null,
-                        phoneSummary = fallbackSummary,
-                        updatedAt = System.currentTimeMillis()
-                    )
-                    Result.failure(IllegalStateException("Format JSON HP dari AI kurang lengkap, menampilkan data adaptif lokal."))
-                }
-            },
-            onFailure = { err ->
-                if (character.phoneSummary.isNullOrBlank()) {
-                    val fallbackData = CharacterPhoneGenerator.generateDynamicFallback(
-                        character = character,
-                        messages = messages,
-                        unlockedCards = unlockedCards,
-                        poolCards = poolCards,
-                        loyaltyProfile = loyaltyProfile
-                    )
-                    val fallbackSummary = CharacterPhoneGenerator.buildSummaryFromPhoneData(fallbackData)
-                    characterDao.updatePhoneSyncState(
-                        id = characterId,
-                        phoneStateJson = character.phoneStateJson,
-                        phoneSummary = fallbackSummary,
-                        updatedAt = System.currentTimeMillis()
-                    )
-                }
-                Result.failure(err)
+        val rawJson = aiResult.getOrElse { err ->
+            if (usedPaidDiamonds) {
+                refundDiamondsAndSync(DiamondEconomy.COST_FORCE_PHONE_SYNC)
+            }
+            return Result.failure(err)
+        }
+
+        val parsed = CharacterPhoneGenerator.parseAiPhoneJson(
+            rawJson = rawJson,
+            character = character,
+            unlockedCards = unlockedCards,
+            poolCards = poolCards,
+            loyaltyProfile = loyaltyProfile
+        ) ?: run {
+            if (usedPaidDiamonds) {
+                refundDiamondsAndSync(DiamondEconomy.COST_FORCE_PHONE_SYNC)
+            }
+            return Result.failure(IllegalStateException("Format JSON HP dari AI kurang lengkap. Coba sinkronkan ulang sebentar lagi."))
+        }
+
+        if (!usedPaidDiamonds) {
+            settingsDataStore.consumeDailyPhoneSyncCoupon()
+        }
+
+        val (incomingData, parsedSummary) = parsed
+        val mergedData = CharacterPhoneGenerator.mergePhoneDataAppendOnly(existingPhoneData, incomingData)
+        val mergedSummary = parsedSummary.ifBlank { CharacterPhoneGenerator.buildSummaryFromPhoneData(mergedData) }
+        val mergedJson = CharacterPhoneGenerator.toJsonString(mergedData, mergedSummary)
+
+        val newRegCount = (mergedData.regularMessages.size - (existingPhoneData?.regularMessages?.size ?: 0)).coerceAtLeast(0)
+        val newEchoCount = (mergedData.echoSecretChats.size - (existingPhoneData?.echoSecretChats?.size ?: 0)).coerceAtLeast(0)
+
+        phoneEconomyMutex.withLock {
+            val (freshChar, freshState) = getOrCreateEconomyStateLocked(characterId)
+            val mergedAppointments = PhoneAppointmentStorage.mergePersistentAppointments(
+                existing = freshState.pendingAppointments,
+                phoneData = mergedData,
+                virtualNowMs = virtualNowMs,
+                characterName = freshChar.name
+            )
+            val updatedState = freshState.copy(
+                lastPhoneSyncAt = now,
+                pendingAppointments = mergedAppointments
+            )
+            val charWithPhone = freshChar.copy(
+                phoneStateJson = mergedJson,
+                phoneSummary = mergedSummary
+            )
+            saveEconomyStateAndSummary(charWithPhone, updatedState)
+        }
+
+        if (newRegCount > 0 || newEchoCount > 0) {
+            val narrative = ChatPhoneBridgeHelper.buildPhoneActivityChatNarrative(
+                characterName = character.name,
+                virtualNowMs = virtualNowMs,
+                newRegularCount = newRegCount,
+                newEchoCount = newEchoCount,
+                latestRegular = mergedData.regularMessages.lastOrNull(),
+                latestEcho = mergedData.echoSecretChats.lastOrNull(),
+                isLeftAlone = stateSnapshot.isLeftAlone,
+                loyaltyProfile = loyaltyProfile
+            )
+            appendPhoneActivityNarrativeIfUnique(characterId, narrative, now)
+        }
+
+        val syncTimeText = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+        val totalAdded = newRegCount + newEchoCount
+        return Result.success(
+            if (totalAdded > 0) {
+                "HP ${character.name} tersinkronisasi untuk pukul $syncTimeText WIB (+$totalAdded chat baru ditambahkan tanpa menghapus riwayat lama)."
+            } else {
+                "HP ${character.name} tersinkronisasi untuk pukul $syncTimeText WIB."
             }
         )
     }
@@ -2009,9 +2228,33 @@ class PersonaRepository(
         replyStyle: ReplyStyle,
         recentMessages: List<ChatMessageEntity>,
         isAutoProactive: Boolean,
-        adultModeEnabled: Boolean
+        adultModeEnabled: Boolean,
+        virtualNowMs: Long = System.currentTimeMillis(),
+        isLeftAlone: Boolean = false,
+        dueAppointment: PhoneAppointmentItem? = null,
+        pendingWorkReturnNote: String = ""
     ): String {
         val preset = VoicePreset.fromStored(character.voicePreset)
+        val timeHHmm = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+        if (pendingWorkReturnNote.isNotBlank()) {
+            val manyShifts = pendingWorkReturnNote.contains("shift berturut-turut")
+            return if (manyShifts) {
+                "*Menoleh ke pintu saat kamu masuk pukul $timeHHmm WIB dengan ekspresi campur antara lega dan sedikit cemberut.* Akhirnya pulang juga... Tahu nggak sih, dari tadi aku sendirian nungguin kamu? Sini duduk sebentar, istirahat dulu."
+            } else {
+                "*Tersenyum menyambutmu yang baru masuk pukul $timeHHmm WIB.* Udah pulang kerja? Capek nggak hari ini? Duduk dulu gih, cerita gimana tadi di luar."
+            }
+        }
+        if (dueAppointment != null) {
+            val placeText = if (dueAppointment.venue.isNotBlank()) " di ${dueAppointment.venue}" else ""
+            return if (dueAppointment.isSecretEcho) {
+                "*Melirik jam $timeHHmm WIB di ponselnya sebentar sambil merapikan pakaian dengan sikap agak terburu.* Eh, jam segini aku ada urusan sebentar$placeText... aku harus jalan dulu ya, nanti kukabari."
+            } else {
+                "*Mengecek jam $timeHHmm WIB di layar ponselnya lalu menoleh padamu.* Oh iya, sudah jam ${dueAppointment.targetTimeLabel} nih—ada agenda dengan ${dueAppointment.partnerName}$placeText. Kamu ingat kan?"
+            }
+        }
+        if (isLeftAlone) {
+            return "*Mengambil ponselnya di jam $timeHHmm WIB saat sedang sendirian, mengetik beberapa kata lalu menghela napas pelan menunggumu kembali.*"
+        }
         val lastUserMsg = recentMessages.lastOrNull { it.role == "user" }?.content?.trim().orEmpty()
         val lastModelMsg = recentMessages.lastOrNull { it.role == "model" }?.content?.trim().orEmpty()
         val topicHint = lastUserMsg.ifBlank { lastModelMsg }
@@ -2279,25 +2522,412 @@ class PersonaRepository(
             getOrCreateEconomyStateLocked(character.id).second
         }
         val messages = chatMessageDao.getMessagesForCharacterOnce(character.id)
-        val loyalty = CharacterPhoneGenerator.computeLoyaltyProfile(
+        val unlockedCards = gachaCardDao.getCardsForCharacterOnce(character.id)
+        val poolCards = gachaPoolCardDao.getPoolForCharacterOnce(character.id)
+        val loyaltyProfile = CharacterPhoneGenerator.computeLoyaltyProfile(
             character = character,
             messages = messages,
             economyLoyaltyDelta = state.loyaltyModifier
-        ).percent
+        )
+        val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(state.virtualClockOffsetMs)
+        val phoneData = if (!character.phoneStateJson.isNullOrBlank()) {
+            CharacterPhoneGenerator.fromStoredOrFallback(
+                character = character,
+                messages = messages,
+                unlockedCards = unlockedCards,
+                poolCards = poolCards,
+                economyLoyaltyDelta = state.loyaltyModifier
+            )
+        } else {
+            null
+        }
+        val simulationBlock = ChatPhoneBridgeHelper.buildSimulationContextBlock(
+            character = character,
+            loyaltyProfile = loyaltyProfile,
+            virtualNowMs = virtualNowMs,
+            isLeftAlone = state.isLeftAlone,
+            leftAloneReason = state.leftAloneReason,
+            appointments = state.pendingAppointments,
+            phoneData = phoneData,
+            consecutiveWorkShiftsWithoutChat = state.consecutiveWorkShiftsWithoutChat,
+            lastWorkShiftTitle = state.lastWorkShiftTitle,
+            pendingWorkReturnNote = state.pendingWorkReturnNote
+        )
         val economyContext = CharacterPhoneEconomyEngine.buildChatEconomyContextSummary(
             character = character,
             state = state,
-            loyaltyPercent = loyalty
+            loyaltyPercent = loyaltyProfile.percent
         )
         val basePhoneSummary = character.phoneSummary
             ?.substringBefore("[EKONOMI VIRTUAL")
             ?.substringBefore("[Ekonomi HP:")
             ?.trim()
             .orEmpty()
-        return if (basePhoneSummary.isNotBlank()) {
-            "$basePhoneSummary\n$economyContext"
+        return buildString {
+            appendLine(simulationBlock)
+            if (basePhoneSummary.isNotBlank()) {
+                appendLine(basePhoneSummary)
+            }
+            append(economyContext)
+        }.trim()
+    }
+
+    private fun buildWorkReturnNote(
+        state: CharacterPhoneEconomyState,
+        virtualNowMs: Long
+    ): String {
+        val clockHHmm = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+        val shiftLabel = state.lastWorkShiftTitle.ifBlank { "kerja" }
+        return if (state.consecutiveWorkShiftsWithoutChat >= 2) {
+            "Pengguna baru saja pulang kerja (shift terakhir: $shiftLabel, total ${state.consecutiveWorkShiftsWithoutChat} shift berturut-turut tanpa kabar) pada pukul $clockHHmm WIB"
         } else {
-            economyContext
+            "Pengguna baru saja pulang kerja ($shiftLabel) pada pukul $clockHHmm WIB"
+        }
+    }
+
+    private suspend fun clearPendingWorkReturnNoteLocked(characterId: String) {
+        phoneEconomyMutex.withLock {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            if (state.pendingWorkReturnNote.isNotBlank()) {
+                saveEconomyStateAndSummary(character, state.copy(pendingWorkReturnNote = ""))
+            }
+        }
+    }
+
+    private suspend fun updateLeftAloneFromUserTextLocked(
+        characterId: String,
+        userText: String
+    ) {
+        if (userText.isBlank()) return
+        phoneEconomyMutex.withLock {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            if (state.consecutiveWorkShiftsWithoutChat > 0) {
+                val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(state.virtualClockOffsetMs)
+                val returnNote = buildWorkReturnNote(state, virtualNowMs)
+                val (freshLeave, freshReason) = LeftAloneDetector.detectTransition(
+                    userText = userText,
+                    currentIsLeftAlone = false,
+                    currentReason = ""
+                )
+                val updated = state.copy(
+                    isLeftAlone = freshLeave,
+                    leftAloneReason = if (freshLeave) freshReason else "",
+                    consecutiveWorkShiftsWithoutChat = 0,
+                    lastWorkShiftTitle = "",
+                    pendingWorkReturnNote = returnNote
+                )
+                saveEconomyStateAndSummary(character, updated)
+                return
+            }
+
+            val (nextLeftAlone, nextReason) = LeftAloneDetector.detectTransition(
+                userText = userText,
+                currentIsLeftAlone = state.isLeftAlone,
+                currentReason = state.leftAloneReason
+            )
+            if (nextLeftAlone != state.isLeftAlone || nextReason != state.leftAloneReason) {
+                val updated = state.copy(
+                    isLeftAlone = nextLeftAlone,
+                    leftAloneReason = nextReason
+                )
+                saveEconomyStateAndSummary(character, updated)
+            }
+        }
+    }
+
+    private suspend fun appendPhoneActivityNarrativeIfUnique(
+        characterId: String,
+        narrativeText: String,
+        timestampMs: Long
+    ) {
+        val recent = chatMessageDao.getMessagesForCharacterOnce(characterId)
+        val lastModel = recent.lastOrNull { it.role == "model" }
+        if (lastModel != null && lastModel.content.trim() == narrativeText.trim()) return
+        chatMessageDao.insertMessage(
+            ChatMessageEntity(
+                characterId = characterId,
+                role = "model",
+                content = narrativeText,
+                timestamp = timestampMs,
+                isGreeting = false
+            )
+        )
+        characterDao.touchCharacter(characterId, timestampMs)
+    }
+
+    private suspend fun bridgeMainChatTurnToPhoneLocked(
+        characterId: String,
+        userText: String,
+        modelText: String
+    ) {
+        phoneEconomyMutex.withLock {
+            runCatching {
+                val (character, state) = getOrCreateEconomyStateLocked(characterId)
+                val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
+                val unlockedCards = gachaCardDao.getCardsForCharacterOnce(characterId)
+                val poolCards = gachaPoolCardDao.getPoolForCharacterOnce(characterId)
+                val loyaltyProfile = CharacterPhoneGenerator.computeLoyaltyProfile(
+                    character = character,
+                    messages = messages,
+                    economyLoyaltyDelta = state.loyaltyModifier
+                )
+                val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(state.virtualClockOffsetMs)
+                val currentPhoneData = CharacterPhoneGenerator.fromStoredOrFallback(
+                    character = character,
+                    messages = messages,
+                    unlockedCards = unlockedCards,
+                    poolCards = poolCards,
+                    economyLoyaltyDelta = state.loyaltyModifier
+                )
+
+                val (isSecret, triggeredItem) = ChatPhoneBridgeHelper.detectChatTriggeredPhoneMessage(
+                    characterName = character.name,
+                    userText = userText,
+                    modelText = modelText,
+                    virtualNowMs = virtualNowMs,
+                    loyaltyProfile = loyaltyProfile
+                )
+
+                val dueIds = PhoneAppointmentStorage.findDueAppointments(state.pendingAppointments, virtualNowMs)
+                    .map { it.id }
+                    .toSet()
+
+                var updatedPhoneData = currentPhoneData
+                var phoneJsonChanged = false
+                if (triggeredItem != null) {
+                    val incomingOnly = if (isSecret) {
+                        currentPhoneData.copy(
+                            regularMessages = emptyList(),
+                            echoSecretChats = listOf(triggeredItem),
+                            callLogs = emptyList(),
+                            diaryEntries = emptyList(),
+                            bedsideNotes = emptyList(),
+                            mapLocations = emptyList(),
+                            contacts = emptyList()
+                        )
+                    } else {
+                        currentPhoneData.copy(
+                            regularMessages = listOf(triggeredItem),
+                            echoSecretChats = emptyList(),
+                            callLogs = emptyList(),
+                            diaryEntries = emptyList(),
+                            bedsideNotes = emptyList(),
+                            mapLocations = emptyList(),
+                            contacts = emptyList()
+                        )
+                    }
+                    updatedPhoneData = CharacterPhoneGenerator.mergePhoneDataAppendOnly(
+                        existing = currentPhoneData,
+                        incoming = incomingOnly
+                    )
+                    phoneJsonChanged = true
+                }
+
+                val updatedAppointments = PhoneAppointmentStorage.mergePersistentAppointments(
+                    existing = state.pendingAppointments.map { appt ->
+                        if (appt.id in dueIds) appt.copy(triggeredInChat = true) else appt
+                    },
+                    phoneData = updatedPhoneData,
+                    virtualNowMs = virtualNowMs,
+                    characterName = character.name
+                )
+
+                if (phoneJsonChanged || updatedAppointments != state.pendingAppointments) {
+                    val summary = CharacterPhoneGenerator.buildSummaryFromPhoneData(updatedPhoneData)
+                    val json = if (phoneJsonChanged || character.phoneStateJson.isNullOrBlank()) {
+                        CharacterPhoneGenerator.toJsonString(updatedPhoneData, summary)
+                    } else {
+                        character.phoneStateJson
+                    }
+                    val updatedChar = character.copy(
+                        phoneStateJson = json,
+                        phoneSummary = summary
+                    )
+                    saveEconomyStateAndSummary(updatedChar, state.copy(pendingAppointments = updatedAppointments))
+                }
+            }
+        }
+    }
+
+    suspend fun shiftVirtualClockHours(characterId: String, addHours: Int): Result<String> = phoneEconomyMutex.withLock {
+        runCatching {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            val newOffset = VirtualClockHelper.shiftOffsetHours(state.virtualClockOffsetMs, addHours)
+            val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(newOffset)
+            val timeLabel = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+            val periodLabel = VirtualClockHelper.getTimeOfDayLabel(virtualNowMs)
+            val due = PhoneAppointmentStorage.findDueAppointments(state.pendingAppointments, virtualNowMs)
+            val statusMsg = if (due.isNotEmpty()) {
+                "Jam virtual digeser ke $timeLabel WIB ($periodLabel). Ada ${due.size} janji yang waktunya telah tiba—tekan 'Lanjutkan' di obrolan agar karakter merespons."
+            } else {
+                "Jam virtual HP ${character.name} digeser ke $timeLabel WIB ($periodLabel)."
+            }
+            val updated = state.copy(
+                virtualClockOffsetMs = newOffset,
+                lastReactionMessage = statusMsg
+            )
+            saveEconomyStateAndSummary(character, updated)
+            statusMsg
+        }
+    }
+
+    suspend fun setVirtualClockTime(
+        characterId: String,
+        hour: Int,
+        minute: Int
+    ): Result<String> = phoneEconomyMutex.withLock {
+        runCatching {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            val newOffset = VirtualClockHelper.computeOffsetForHourMinute(
+                targetHour = hour,
+                targetMinute = minute,
+                currentOffsetMs = state.virtualClockOffsetMs
+            )
+            val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(newOffset)
+            val timeLabel = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+            val periodLabel = VirtualClockHelper.getTimeOfDayLabel(virtualNowMs)
+            val due = PhoneAppointmentStorage.findDueAppointments(state.pendingAppointments, virtualNowMs)
+            val statusMsg = if (due.isNotEmpty()) {
+                "Jam virtual HP ${character.name} diatur ke $timeLabel WIB ($periodLabel). Ada ${due.size} janji yang waktunya tiba!"
+            } else {
+                "Jam virtual HP ${character.name} diatur ke $timeLabel WIB ($periodLabel)."
+            }
+            val updated = state.copy(
+                virtualClockOffsetMs = newOffset,
+                lastReactionMessage = statusMsg
+            )
+            saveEconomyStateAndSummary(character, updated)
+            statusMsg
+        }
+    }
+
+    suspend fun resetVirtualClockToRealWib(characterId: String): Result<String> = phoneEconomyMutex.withLock {
+        runCatching {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(0L)
+            val timeLabel = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+            val msg = "Jam virtual HP ${character.name} dikembalikan ke real-time WIB ($timeLabel WIB)."
+            val updated = state.copy(
+                virtualClockOffsetMs = 0L,
+                lastReactionMessage = msg
+            )
+            saveEconomyStateAndSummary(character, updated)
+            msg
+        }
+    }
+
+    suspend fun setLeftAloneStatus(
+        characterId: String,
+        isLeftAlone: Boolean,
+        reason: String
+    ): Result<String> = phoneEconomyMutex.withLock {
+        runCatching {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            val cleanReason = if (isLeftAlone) {
+                reason.trim().ifBlank { "Pengguna sedang pergi / tidak di dekat karakter sementara" }
+            } else {
+                ""
+            }
+            val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(state.virtualClockOffsetMs)
+            val timeLabel = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+            val msg = if (isLeftAlone) {
+                "Status dicatat: ${character.name} sedang sendiri / ditinggal sementara ($cleanReason)."
+            } else {
+                "Status dicatat: Kamu kembali bersama ${character.name}."
+            }
+            val updated = state.copy(
+                isLeftAlone = isLeftAlone,
+                leftAloneReason = cleanReason,
+                lastReactionMessage = msg
+            )
+            saveEconomyStateAndSummary(character, updated)
+
+            val note = if (isLeftAlone) {
+                "*Pada pukul $timeLabel WIB, ${character.name} kini sedang sendirian ($cleanReason).*"
+            } else {
+                "*Pada pukul $timeLabel WIB, kamu kembali berada di dekat ${character.name}.*"
+            }
+            appendPhoneActivityNarrativeIfUnique(characterId, note, System.currentTimeMillis())
+            msg
+        }
+    }
+
+    suspend fun deletePhoneMessageThread(
+        characterId: String,
+        isSecret: Boolean,
+        index: Int
+    ): Result<String> = phoneEconomyMutex.withLock {
+        runCatching {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
+            val unlockedCards = gachaCardDao.getCardsForCharacterOnce(characterId)
+            val poolCards = gachaPoolCardDao.getPoolForCharacterOnce(characterId)
+            val data = CharacterPhoneGenerator.fromStoredOrFallback(
+                character = character,
+                messages = messages,
+                unlockedCards = unlockedCards,
+                poolCards = poolCards,
+                economyLoyaltyDelta = state.loyaltyModifier
+            )
+            val updatedData = if (isSecret) {
+                if (index !in data.echoSecretChats.indices) {
+                    throw IllegalStateException("Pesan Echo Chat tidak ditemukan.")
+                }
+                data.copy(
+                    echoSecretChats = data.echoSecretChats.filterIndexed { i, _ -> i != index }
+                )
+            } else {
+                if (index !in data.regularMessages.indices) {
+                    throw IllegalStateException("Pesan tidak ditemukan.")
+                }
+                data.copy(
+                    regularMessages = data.regularMessages.filterIndexed { i, _ -> i != index }
+                )
+            }
+            val newSummary = CharacterPhoneGenerator.buildSummaryFromPhoneData(updatedData)
+            val newJson = CharacterPhoneGenerator.toJsonString(updatedData, newSummary)
+            val updatedChar = character.copy(
+                phoneStateJson = newJson,
+                phoneSummary = newSummary
+            )
+            val label = if (isSecret) "Echo Chat" else "Pesan"
+            val msg = "1 percakapan $label berhasil dihapus."
+            saveEconomyStateAndSummary(updatedChar, state.copy(lastReactionMessage = msg))
+            msg
+        }
+    }
+
+    suspend fun clearPhoneMessages(
+        characterId: String,
+        isSecret: Boolean
+    ): Result<String> = phoneEconomyMutex.withLock {
+        runCatching {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
+            val unlockedCards = gachaCardDao.getCardsForCharacterOnce(characterId)
+            val poolCards = gachaPoolCardDao.getPoolForCharacterOnce(characterId)
+            val data = CharacterPhoneGenerator.fromStoredOrFallback(
+                character = character,
+                messages = messages,
+                unlockedCards = unlockedCards,
+                poolCards = poolCards,
+                economyLoyaltyDelta = state.loyaltyModifier
+            )
+            val updatedData = if (isSecret) {
+                data.copy(echoSecretChats = emptyList())
+            } else {
+                data.copy(regularMessages = emptyList())
+            }
+            val newSummary = CharacterPhoneGenerator.buildSummaryFromPhoneData(updatedData)
+            val newJson = CharacterPhoneGenerator.toJsonString(updatedData, newSummary)
+            val updatedChar = character.copy(
+                phoneStateJson = newJson,
+                phoneSummary = newSummary
+            )
+            val label = if (isSecret) "Echo Chat" else "Pesan"
+            val msg = "Riwayat $label berhasil dibersihkan."
+            saveEconomyStateAndSummary(updatedChar, state.copy(lastReactionMessage = msg))
+            msg
         }
     }
 
@@ -2393,18 +3023,64 @@ class PersonaRepository(
             val effectiveRewardRp = CharacterPhoneEconomyEngine.computeEffectiveMissionRewardRp(character, mission, state)
             val newUserWallet = state.userWalletRp + effectiveRewardRp
             val newCooldowns = state.missionCooldowns + (mission.id to now)
-            val newLedger = prependLedger(
+            val newVirtualOffsetMs = VirtualClockHelper.shiftOffsetMinutes(
+                currentOffsetMs = state.virtualClockOffsetMs,
+                addMinutes = mission.virtualDurationMinutes
+            )
+            val newVirtualNowMs = VirtualClockHelper.computeVirtualNowMs(newVirtualOffsetMs, now)
+            val clockHHmm = VirtualClockHelper.formatTimeHHmm(newVirtualNowMs)
+            val newWorkStreak = state.consecutiveWorkShiftsWithoutChat + 1
+            val loyaltyDelta = CharacterPhoneEconomyEngine.evaluateWorkShiftLoyaltyDelta(newWorkStreak)
+            val newLoyaltyModifier = (state.loyaltyModifier + loyaltyDelta).coerceIn(
+                CharacterPhoneEconomyEngine.MIN_LOYALTY_MODIFIER,
+                CharacterPhoneEconomyEngine.MAX_LOYALTY_MODIFIER
+            )
+            val recentMsgs = chatMessageDao.getMessagesForCharacterOnce(characterId)
+            val newLoyaltyProfile = CharacterPhoneGenerator.computeLoyaltyProfile(
+                character = character,
+                messages = recentMsgs,
+                economyLoyaltyDelta = newLoyaltyModifier
+            )
+
+            var newLedger = prependLedger(
                 current = state.ledger,
-                title = "Upah Kerja: ${mission.title} (Lv.${state.userJobLevel})",
+                title = "Upah Kerja: ${mission.title} (Lv.${state.userJobLevel} • +${mission.durationLabel} -> $clockHHmm)",
                 amountRp = effectiveRewardRp,
                 actorLabel = "Dompet Kamu",
                 isPositive = true
             )
-            val msg = "Kerja selesai! Upah ${CharacterPhoneEconomyEngine.formatRupiah(effectiveRewardRp)} masuk ke dompet HP ${character.name}."
+            if (loyaltyDelta < 0 && !newLoyaltyProfile.isAbsolutelyLoyal) {
+                newLedger = prependLedger(
+                    current = newLedger,
+                    title = "Kesepian Kerja ${newWorkStreak}x Tanpa Pulang ($loyaltyDelta%)",
+                    amountRp = 0L,
+                    actorLabel = "Kesetiaan ${newLoyaltyProfile.percent}%",
+                    isPositive = false
+                )
+            }
+
+            val loyaltyNotice = when {
+                newWorkStreak == 1 ->
+                    " ${character.name} menunggumu pulang di ruang obrolan."
+                loyaltyDelta < 0 && newLoyaltyProfile.isAbsolutelyLoyal ->
+                    " Kamu kerja ${newWorkStreak}x berturut-turut tanpa pulang ke obrolan; ${character.name} kesepian menunggumu (Setia Mutlak ${newLoyaltyProfile.percent}%)."
+                loyaltyDelta < 0 ->
+                    " Kamu kerja ${newWorkStreak}x terus tanpa pulang ke obrolan! ${character.name} kesepian (${loyaltyDelta}% kesetiaan -> ${newLoyaltyProfile.percent}%)."
+                else -> ""
+            }
+            val msg = "Kerja selesai (+${CharacterPhoneEconomyEngine.formatRupiah(effectiveRewardRp)})! Jam Virtual maju ${mission.durationLabel} menjadi $clockHHmm WIB.$loyaltyNotice"
+
             val updated = state.copy(
                 userWalletRp = newUserWallet,
                 userCompletedJobsCount = state.userCompletedJobsCount + 1,
                 missionCooldowns = newCooldowns,
+                loyaltyModifier = newLoyaltyModifier,
+                virtualClockOffsetMs = newVirtualOffsetMs,
+                isLeftAlone = true,
+                leftAloneReason = "Pengguna sedang bekerja (${mission.title}, shift ke-$newWorkStreak)",
+                consecutiveWorkShiftsWithoutChat = newWorkStreak,
+                lastWorkShiftTitle = mission.title,
+                pendingWorkReturnNote = "",
                 ledger = newLedger,
                 lastReactionMessage = msg
             )

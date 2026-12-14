@@ -68,6 +68,7 @@ import androidx.compose.material.icons.rounded.QueryStats
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Spa
@@ -75,10 +76,15 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -86,7 +92,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -104,11 +113,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.preferences.DiamondEconomy
 import com.example.ui.chat.VoiceTtsManager
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -196,13 +203,18 @@ fun CharacterPhoneScreen(
                     .navigationBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Simulated Phone OS Status Bar + Exit to Chat + Refresh AI Sync Button
+                // Simulated Phone OS Status Bar + Exit to Chat + Virtual Clock + Sync Button
                 PhoneTopStatusBar(
                     characterName = character.name,
+                    virtualNowMs = uiState.virtualNowMs,
+                    isLeftAlone = uiState.economyState?.isLeftAlone == true,
                     batteryPercent = phoneData.batteryPercent,
                     signalLabel = phoneData.signalLabel,
+                    dailyCouponsRemaining = uiState.dailySyncCouponsRemaining,
+                    syncCooldownRemainingMs = uiState.syncCooldownRemainingMs,
                     isSyncing = uiState.isSyncing,
-                    onRefreshPhone = viewModel::refreshPhoneWithAi,
+                    onOpenClockControl = viewModel::openClockControlDialog,
+                    onRefreshPhone = viewModel::requestSyncPhone,
                     onExitPhone = onNavigateBack
                 )
 
@@ -261,7 +273,7 @@ fun CharacterPhoneScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 TextButton(
-                                    onClick = viewModel::refreshPhoneWithAi,
+                                    onClick = viewModel::requestSyncPhone,
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
                                     Text(
@@ -357,6 +369,8 @@ fun CharacterPhoneScreen(
                         onApplyBankLoan = viewModel::applyForBankLoan,
                         onPayBankLoan = viewModel::payBankLoan,
                         onTriggerLoyaltyAction = viewModel::triggerLoyaltyAction,
+                        onDeleteMessageThread = viewModel::deletePhoneMessageThread,
+                        onRequestClearMessages = viewModel::requestClearPhoneMessages,
                         modifier = Modifier
                             .widthIn(max = 640.dp)
                             .weight(1f)
@@ -375,6 +389,7 @@ fun CharacterPhoneScreen(
                             0 -> PhoneHomePageOne(
                                 phoneData = phoneData,
                                 economyState = uiState.economyState,
+                                virtualNowMs = uiState.virtualNowMs,
                                 isVoiceMemoPlaying = isVoiceMemoPlaying,
                                 onToggleVoiceMemo = {
                                     if (isVoiceMemoPlaying) {
@@ -388,6 +403,10 @@ fun CharacterPhoneScreen(
                                         )
                                     }
                                 },
+                                onShiftClockHours = viewModel::shiftVirtualClock,
+                                onResetClock = viewModel::resetVirtualClock,
+                                onOpenClockControl = viewModel::openClockControlDialog,
+                                onToggleLeftAlone = { left, reason -> viewModel.toggleLeftAlone(left, reason) },
                                 onOpenApp = viewModel::openApp
                             )
                             1 -> PhoneHomePageTwo(
@@ -396,6 +415,9 @@ fun CharacterPhoneScreen(
                             )
                             else -> PhoneHomePageThree(
                                 phoneData = phoneData,
+                                virtualNowMs = uiState.virtualNowMs,
+                                isLeftAlone = uiState.economyState?.isLeftAlone == true,
+                                onOpenClockControl = viewModel::openClockControlDialog,
                                 onOpenApp = viewModel::openApp
                             )
                         }
@@ -431,25 +453,127 @@ fun CharacterPhoneScreen(
                 }
             }
         }
+
+        if (uiState.showClockControlDialog) {
+            VirtualClockControlDialog(
+                characterName = character.name,
+                virtualNowMs = uiState.virtualNowMs,
+                isLeftAlone = uiState.economyState?.isLeftAlone == true,
+                leftAloneReason = uiState.economyState?.leftAloneReason.orEmpty(),
+                onShiftHours = { h ->
+                    viewModel.shiftVirtualClock(h)
+                },
+                onSetTime = { h, m ->
+                    viewModel.setVirtualClockTime(h, m)
+                    viewModel.dismissClockControlDialog()
+                },
+                onResetWib = {
+                    viewModel.resetVirtualClock()
+                    viewModel.dismissClockControlDialog()
+                },
+                onToggleLeftAlone = { isLeft, reason ->
+                    viewModel.toggleLeftAlone(isLeft, reason)
+                },
+                onDismiss = viewModel::dismissClockControlDialog
+            )
+        }
+
+        uiState.paidSyncEligibilityDialog?.let { eligibility ->
+            AlertDialog(
+                onDismissRequest = viewModel::dismissPaidPhoneSyncDialog,
+                title = {
+                    Text(
+                        text = "Sinkronkan ke HP Sekarang?",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = eligibility.reasonMessage,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "Saldo Berlianmu saat ini: ${uiState.diamondBalance} 💎 (Biaya: ${DiamondEconomy.COST_FORCE_PHONE_SYNC} 💎). Riwayat pesan lama tetap aman dan tidak akan terhapus.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = viewModel::confirmPaidPhoneSync,
+                        modifier = Modifier.testTag("confirm_paid_phone_sync_button")
+                    ) {
+                        Text("Pakai ${DiamondEconomy.COST_FORCE_PHONE_SYNC} 💎")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = viewModel::dismissPaidPhoneSyncDialog) {
+                        Text("Batal")
+                    }
+                },
+                modifier = Modifier.testTag("confirm_paid_phone_sync_dialog")
+            )
+        }
+
+        uiState.clearMessagesConfirmSecret?.let { isSecret ->
+            val targetName = if (isSecret) "Echo Chat" else "Pesan"
+            AlertDialog(
+                onDismissRequest = viewModel::dismissClearPhoneMessages,
+                title = {
+                    Text("Bersihkan Riwayat $targetName?")
+                },
+                text = {
+                    Text(
+                        "Semua percakapan di $targetName akan dihapus manual dari HP ${character.name}. Janji yang masih berjalan tetap diingat."
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = viewModel::confirmClearPhoneMessages,
+                        modifier = Modifier.testTag("confirm_clear_messages_button")
+                    ) {
+                        Text("Bersihkan")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = viewModel::dismissClearPhoneMessages) {
+                        Text("Batal")
+                    }
+                },
+                modifier = Modifier.testTag("confirm_clear_messages_dialog")
+            )
+        }
     }
 }
 
 @Composable
 private fun PhoneTopStatusBar(
     characterName: String,
+    virtualNowMs: Long,
+    isLeftAlone: Boolean,
     batteryPercent: Int,
     signalLabel: String,
+    dailyCouponsRemaining: Int,
+    syncCooldownRemainingMs: Long,
     isSyncing: Boolean,
+    onOpenClockControl: () -> Unit,
     onRefreshPhone: () -> Unit,
     onExitPhone: () -> Unit
 ) {
-    val timeNow = remember {
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+    val timeNow = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+    val cooldownMins = ((syncCooldownRemainingMs + 59_999L) / 60_000L).coerceAtLeast(1L)
+    val syncBadgeLabel = when {
+        syncCooldownRemainingMs > 0L -> "Jeda ${cooldownMins}m"
+        dailyCouponsRemaining > 0 -> "Kupon $dailyCouponsRemaining/${DiamondEconomy.DAILY_FREE_PHONE_SYNC_COUPONS}"
+        else -> "${DiamondEconomy.COST_FORCE_PHONE_SYNC} 💎"
     }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -469,71 +593,86 @@ private fun PhoneTopStatusBar(
             }
             Column {
                 Text(
-                    text = "HP Pribadi $characterName",
+                    text = "HP $characterName",
                     style = MaterialTheme.typography.labelLarge,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "$timeNow • $signalLabel",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFCBD5E1)
-                )
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color(0x660F172A),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
-            ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SignalCellularAlt,
-                        contentDescription = null,
-                        tint = Color(0xFF34D399),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.BatteryChargingFull,
-                        contentDescription = null,
-                        tint = Color(0xFF38BDF8),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
+                    Surface(
+                        onClick = onOpenClockControl,
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0x4438BDF8),
+                        border = BorderStroke(1.dp, Color(0x7738BDF8)),
+                        modifier = Modifier.testTag("virtual_clock_chip")
+                    ) {
+                        Text(
+                            text = if (isLeftAlone) "🕒 $timeNow WIB • Sendiri" else "🕒 $timeNow WIB",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFBAE6FD),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                     Text(
                         text = "$batteryPercent%",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
+                        color = Color(0xFF94A3B8)
                     )
                 }
             }
+        }
 
-            IconButton(
-                onClick = onRefreshPhone,
-                enabled = !isSyncing,
-                modifier = Modifier.testTag("refresh_character_phone_button")
+        Surface(
+            onClick = { if (!isSyncing) onRefreshPhone() },
+            shape = RoundedCornerShape(50),
+            color = if (syncCooldownRemainingMs > 0L || dailyCouponsRemaining <= 0) {
+                Color(0x99311B47)
+            } else {
+                Color(0x990F172A)
+            },
+            border = BorderStroke(
+                1.dp,
+                if (syncCooldownRemainingMs > 0L || dailyCouponsRemaining <= 0) {
+                    Color(0x88F472B6)
+                } else {
+                    Color(0x8838BDF8)
+                }
+            ),
+            modifier = Modifier.testTag("refresh_character_phone_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (isSyncing) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(14.dp),
                         strokeWidth = 2.dp,
                         color = Color(0xFF38BDF8)
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Segarkan dan sinkronkan ulang isi HP",
-                        tint = Color.White
+                        contentDescription = "Sinkronkan ke HP",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Column {
+                    Text(
+                        text = "Sinkronkan",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
+                    Text(
+                        text = syncBadgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFBAE6FD)
                     )
                 }
             }
@@ -581,8 +720,13 @@ private fun PhoneAppGridSection(
 private fun PhoneHomePageOne(
     phoneData: CharacterPhoneData,
     economyState: CharacterPhoneEconomyState?,
+    virtualNowMs: Long,
     isVoiceMemoPlaying: Boolean,
     onToggleVoiceMemo: () -> Unit,
+    onShiftClockHours: (Int) -> Unit,
+    onResetClock: () -> Unit,
+    onOpenClockControl: () -> Unit,
+    onToggleLeftAlone: (Boolean, String) -> Unit,
     onOpenApp: (PhoneAppId) -> Unit
 ) {
     val pageOneApps = remember {
@@ -610,6 +754,10 @@ private fun PhoneHomePageOne(
         )
     }
 
+    val virtualTimeText = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+    val timeOfDayLabel = VirtualClockHelper.getTimeOfDayLabel(virtualNowMs)
+    val isLeftAlone = economyState?.isLeftAlone == true
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -617,6 +765,111 @@ private fun PhoneHomePageOne(
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Compact Virtual Clock & Presence Control Widget
+        Surface(
+            color = Color(0x990F172A),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color(0x5538BDF8)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("phone_virtual_clock_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(onClick = onOpenClockControl)
+                    ) {
+                        Text(
+                            text = "Jam Virtual HP: $virtualTimeText WIB ($timeOfDayLabel)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color(0xFFBAE6FD)
+                        )
+                        Text(
+                            text = if (isLeftAlone) {
+                                "Status: Ditinggal sementara (${economyState?.leftAloneReason?.ifBlank { "sendiri" }})"
+                            } else {
+                                "Status: Sedang bersama di obrolan"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isLeftAlone) Color(0xFFFDE047) else Color(0xFF94A3B8),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            onToggleLeftAlone(
+                                !isLeftAlone,
+                                if (!isLeftAlone) "Pengguna pergi sebentar / keluar dari ruangan" else ""
+                            )
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("toggle_left_alone_button")
+                    ) {
+                        Text(
+                            text = if (isLeftAlone) "Kembali" else "Tinggalkan",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isLeftAlone) Color(0xFF34D399) else Color(0xFFFDE047)
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onShiftClockHours(1) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .testTag("clock_plus_1h_button")
+                    ) {
+                        Text("+1 Jam", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    }
+                    OutlinedButton(
+                        onClick = { onShiftClockHours(3) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .testTag("clock_plus_3h_button")
+                    ) {
+                        Text("+3 Jam", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenClockControl,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .testTag("clock_manual_set_button")
+                    ) {
+                        Text("Atur", style = MaterialTheme.typography.labelSmall, color = Color(0xFF38BDF8))
+                    }
+                    OutlinedButton(
+                        onClick = onResetClock,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .testTag("clock_reset_wib_button")
+                    ) {
+                        Text("WIB", style = MaterialTheme.typography.labelSmall, color = Color(0xFF34D399))
+                    }
+                }
+            }
+        }
+
         // Compact Playable Voice Memo Strip
         Surface(
             onClick = onToggleVoiceMemo,
@@ -769,14 +1022,13 @@ private fun PhoneHomePageTwo(
 @Composable
 private fun PhoneHomePageThree(
     phoneData: CharacterPhoneData,
+    virtualNowMs: Long,
+    isLeftAlone: Boolean,
+    onOpenClockControl: () -> Unit,
     onOpenApp: (PhoneAppId) -> Unit
 ) {
-    val dateLabel = remember {
-        SimpleDateFormat("EEEE, d MMM", Locale("id", "ID")).format(Date())
-    }
-    val clockLabel = remember {
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-    }
+    val dateLabel = VirtualClockHelper.formatShortDateLabel(virtualNowMs)
+    val clockLabel = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
 
     Column(
         modifier = Modifier
@@ -787,10 +1039,13 @@ private fun PhoneHomePageThree(
     ) {
         // Clock + Loyalty Widget
         Surface(
+            onClick = onOpenClockControl,
             color = Color(0x990F172A),
             shape = RoundedCornerShape(22.dp),
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("phone_page3_clock_widget")
         ) {
             Row(
                 modifier = Modifier
@@ -809,7 +1064,7 @@ private fun PhoneHomePageThree(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = dateLabel,
+                            text = "$dateLabel • Atur Jam",
                             style = MaterialTheme.typography.labelMedium,
                             color = Color(0xFFCBD5E1)
                         )
@@ -819,6 +1074,13 @@ private fun PhoneHomePageThree(
                         style = MaterialTheme.typography.displayMedium,
                         color = Color.White
                     )
+                    if (isLeftAlone) {
+                        Text(
+                            text = "Sedang sendiri / ditinggal",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFDE047)
+                        )
+                    }
                 }
 
                 Surface(
@@ -1091,6 +1353,155 @@ private fun PhoneBottomDock(
             }
         }
     }
+}
+
+@Composable
+private fun VirtualClockControlDialog(
+    characterName: String,
+    virtualNowMs: Long,
+    isLeftAlone: Boolean,
+    leftAloneReason: String,
+    onShiftHours: (Int) -> Unit,
+    onSetTime: (Int, Int) -> Unit,
+    onResetWib: () -> Unit,
+    onToggleLeftAlone: (Boolean, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val (initHour, initMinute) = remember(virtualNowMs) {
+        VirtualClockHelper.getHourAndMinute(virtualNowMs)
+    }
+    var hour by remember(initHour) { mutableIntStateOf(initHour) }
+    var minute by remember(initMinute) { mutableIntStateOf(initMinute) }
+    var leftReasonInput by remember(leftAloneReason) {
+        mutableStateOf(leftAloneReason.ifBlank { "Sedang keluar sebentar" })
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text("Jam Virtual HP $characterName")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Jam virtual terpisah dari jam perangkatmu dan menjadi patokan waktu cerita saat ngobrol atau menekan 'Lanjutkan'.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Jam", style = MaterialTheme.typography.labelSmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { hour = (hour + 23) % 24 }) { Text("-1") }
+                            Text(
+                                text = String.format("%02d", hour),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            TextButton(onClick = { hour = (hour + 1) % 24 }) { Text("+1") }
+                        }
+                    }
+                    Text(":", style = MaterialTheme.typography.titleLarge)
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Menit", style = MaterialTheme.typography.labelSmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { minute = (minute + 45) % 60 }) { Text("-15") }
+                            Text(
+                                text = String.format("%02d", minute),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            TextButton(onClick = { minute = (minute + 15) % 60 }) { Text("+15") }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onShiftHours(1) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("+1 Jam")
+                    }
+                    OutlinedButton(
+                        onClick = { onShiftHours(3) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("+3 Jam")
+                    }
+                    OutlinedButton(
+                        onClick = onResetWib,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Real WIB")
+                    }
+                }
+
+                Text(
+                    text = "Status Kebersamaan di Adegan",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = !isLeftAlone,
+                        onClick = { onToggleLeftAlone(false, "") },
+                        label = { Text("Bersama") },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = isLeftAlone,
+                        onClick = { onToggleLeftAlone(true, leftReasonInput) },
+                        label = { Text("Ditinggal") },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (isLeftAlone) {
+                    OutlinedTextField(
+                        value = leftReasonInput,
+                        onValueChange = { leftReasonInput = it },
+                        label = { Text("Alasan ditinggal (misal: mandi / kerja)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSetTime(hour, minute) },
+                modifier = Modifier.testTag("apply_virtual_clock_button")
+            ) {
+                Text("Terapkan Jam")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Tutup")
+            }
+        },
+        modifier = Modifier.testTag("virtual_clock_control_dialog")
+    )
 }
 
 private const val VOICE_MEMO_UTTERANCE_ID = -777L

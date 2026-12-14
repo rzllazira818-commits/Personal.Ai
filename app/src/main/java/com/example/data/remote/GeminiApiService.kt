@@ -206,7 +206,13 @@ class GeminiApiService {
         allowCheatingScenario: Boolean,
         randomThirdPartySeed: String,
         randomVenueSeed: String,
-        recentMessages: List<ChatMessageEntity>
+        recentMessages: List<ChatMessageEntity>,
+        virtualTimeLabel: String = "",
+        isLeftAlone: Boolean = false,
+        leftAloneReason: String = "",
+        loyaltyBehaviorDirective: String = "",
+        pendingAppointmentsHint: String = "",
+        existingHistoryHint: String = ""
     ): Result<String> {
         val trimmedKey = apiKey.trim()
         if (trimmedKey.isBlank()) {
@@ -227,25 +233,55 @@ class GeminiApiService {
             "$who$imgNote: ${msg.content.take(260)}"
         }.ifBlank { "(Belum ada percakapan sebelumnya)" }
 
+        val timeContextBlock = virtualTimeLabel.trim().takeIf { it.isNotEmpty() }
+            ?: "Waktu virtual HP karakter saat ini."
+
+        val presenceBlock = if (isLeftAlone) {
+            val cleanReason = leftAloneReason.ifBlank { "User sedang pergi/tidak di dekat karakter sementara" }
+            "KARAKTER SEDANG SENDIRI / DITINGGAL SEMENTARA ($cleanReason). Buat pesan/catatan/aktivitas HP yang realistis sesuai suasana ketika sedang ditinggal."
+        } else {
+            "User sedang bersama / berdekatan dengan $characterName di dalam adegan."
+        }
+
         val scenarioDirective = when {
-            isAbsolutelyLoyal || !allowCheatingScenario -> """
-                |ATURAN SKENARIO KESETIAAN TINGGI ($loyaltyPercent%):
-                |- Karakter saat ini SETIA dan TIDAK SELINGKUH.
-                |- DILARANG KERAS membuat tanda perselingkuhan, selingkuhan, atau bohong romantis di aplikasi mana pun!
-                |- Echo Chat berisi obrolan rahasia yang positif/wajar (misalnya merencanakan kejutan hadiah/kencan spesial untuk User, atau curhat santai dengan sahabat tentang betapa sayangnya dia ke User).
-                |- Virtual Map, Private Phone, Voice Memo, dan Diary semuanya mencerminkan aktivitas wajar, rasa rindu, atau kejujuran sesuai karakter — dan WAJIB bereaksi terhadap pertengkaran, konflik besar, adegan aksi, atau perubahan emosi di 15 pesan terakhir.
+            isAbsolutelyLoyal -> """
+                |ATURAN SETIA MUTLAK & KESETIAAN ($loyaltyPercent%):
+                |- Karakter ini memiliki sifat SETIA MUTLAK dan TIDAK AKAN PERNAH SELINGKUH.
+                |- DILARANG KERAS membuat alibi mencurigakan, chat perselingkuhan, atau orang ketiga di Echo Chat maupun aplikasi mana pun (bahkan saat ditinggal sendiri atau jika kesetiaan turun).
+                |- Jika kesetiaan turun, ada konflik, atau janji tertunda, tunjukkan hanya reaksi wajar sesuai sifatnya: ngambek, cemberut, bersikap dingin, curhat ke sahabat, atau menagih janji langsung ke User.
+                |- $loyaltyBehaviorDirective
+            """.trimMargin()
+            !allowCheatingScenario -> """
+                |ATURAN SKENARIO KESETIAAN ($loyaltyPercent% — NETRAL/DINAMIS):
+                |- Karakter masih menjaga kesetiaan tanpa perselingkuhan eksplisit, namun respons dan isi HP wajib mengikuti tingkat kesetiaan saat ini:
+                |- $loyaltyBehaviorDirective
+                |- Echo Chat berisi obrolan pribadi, rencana, atau curhatan yang wajar dan nyambung dengan kondisi terbaru serta janji yang ada.
             """.trimMargin()
             else -> """
-                |ATURAN SKENARIO RAHASIA / PERSELINGKUHAN DINAMIS (Kesetiaan $loyaltyPercent%):
-                |- Karakter sedang goyah, menjaga jarak emosional, atau berselingkuh secara halus/aktif sesuai kepribadiannya dan konteks 15 pesan terakhir.
+                |ATURAN SKENARIO NETRAL / DINAMIS ($loyaltyPercent% — RAWAN GOYAH / ADA KONFLIK):
+                |- Karakter boleh menunjukkan reaksi realistis sesuai sifat dan skor kesetiaan ($loyaltyPercent%): curi-curi waktu, mencari alibi pergi ke suatu tempat/urusan, ngeles halus, bersikap dingin/ketus, atau menyembunyikan chat di Echo Chat.
+                |- $loyaltyBehaviorDirective
                 |- DILARANG KERAS menggunakan nama template "Mr. K" atau lokasi statis "lounge lantai 4".
                 |- Gunakan nama orang ketiga yang natural dan khas Indonesia beserta konteksnya (misal: "$randomThirdPartySeed", atau nama Indonesia realistis lain yang berbeda-beda) serta tempat pertemuan spesifik (misal: "$randomVenueSeed", dll.).
-                |- Buat Echo Chat, log panggilan Private Phone, alasan bohong di Messages, Voice Memo, Diary, Bedside Notes, dan pin Virtual Map saling nyambung dan konsisten dengan konflik/perubahan emosi terbaru!
+                |- Buat Echo Chat, log panggilan Private Phone, pesan di Messages, Voice Memo, Diary, Bedside Notes, dan pin Virtual Map saling nyambung dan konsisten dengan jam virtual & status ditinggal!
             """.trimMargin()
         }
 
+        val appointmentsBlock = pendingAppointmentsHint.trim().takeIf { it.isNotEmpty() }?.let {
+            "\nJANJI / AGENDA TERSIMPAN DI HP (JANGAN HILANGKAN SEBELUM WAKTUNYA TIBA):\n$it"
+        }.orEmpty()
+
+        val existingBlock = existingHistoryHint.trim().takeIf { it.isNotEmpty() }?.let {
+            "\nRIWAYAT SEBELUMNYA DI HP (TAMBAHKAN AKTIVITAS BARU PADA JAM SAAT INI TANPA MENGULANG PESAN LAMA):\n$it"
+        }.orEmpty()
+
         val prompt = """
-            |Kamu bertugas membuat simulasi isi HP pribadi karakter AI bernama "$characterName" dalam format JSON VALID.
+            |Kamu bertugas membuat pembaruan simulasi isi HP pribadi karakter AI bernama "$characterName" dalam format JSON VALID.
+            |
+            |WAKTU & KEADAAN DUNIA CERITA:
+            |- Jam Virtual HP Karakter: $timeContextBlock
+            |- Status Kebersamaan: $presenceBlock
+            |- ATURAN LARANGAN META: Isi HP, chat, dan catatan adalah privasi dunia cerita; karakter DILARANG menyadari atau menyinggung bahwa User mengubah jam virtual, menekan tombol sinkronkan, atau mengintip HP.
             |
             |DATA KARAKTER:
             |- Nama: $characterName
@@ -254,12 +290,14 @@ class GeminiApiService {
             |- Gaya Suara: ${voicePreset.label}
             |- System Prompt / Kepribadian: ${systemPrompt.ifBlank { "Karakter ekspresif yang hangat dan realistis." }}
             |
-            |15 PESAN TERAKHIR DI RUANG OBROLAN (PERHATIKAN KONFLIK, PERTARUNGAN, EMOSI, ATAU REKONSILIASI):
+            |15 PESAN TERAKHIR DI RUANG OBROLAN (PERHATIKAN KONFLIK, JANJI, WAKTU DITINGGAL, ATAU REKONSILIASI):
             |$historySnippet
+            |$appointmentsBlock
+            |$existingBlock
             |
             |$scenarioDirective
             |
-            |TULIS JSON DENGAN SKEMA TEPAT SEPERTI INI (bahasa Indonesia natural, singkat, realistis):
+            |TULIS JSON DENGAN SKEMA TEPAT SEPERTI INI (bahasa Indonesia natural, singkat, realistis, gunakan timestamp "time" yang sesuai dengan Jam Virtual $timeContextBlock):
             |{
             |  "voiceMemoTitle": "judul file memo misal Memo_Malam.m4a",
             |  "voiceMemoDuration": "00:24",
@@ -268,8 +306,8 @@ class GeminiApiService {
             |  "regularMessages": [
             |    {
             |      "sender": "nama pengirim",
-            |      "preview": "ringkasan chat",
-            |      "time": "21:15",
+            |      "preview": "ringkasan chat terbaru sesuai jam virtual sekarang",
+            |      "time": "12:30",
             |      "isSuspicious": false,
             |      "thread": [
             |        {"speaker": "nama pengirim", "text": "isi pesan"},
@@ -279,10 +317,10 @@ class GeminiApiService {
             |  ],
             |  "echoSecretChats": [
             |    {
-            |      "sender": "nama kontak rahasia (JANGAN pakai Mr. K)",
-            |      "preview": "preview chat rahasia",
-            |      "time": "23:12",
-            |      "isSuspicious": ${allowCheatingScenario},
+            |      "sender": "nama kontak (JANGAN pakai Mr. K)",
+            |      "preview": "preview chat Echo terbaru (jika ada janji sebutkan jam misal 16:00 & tempat)",
+            |      "time": "12:30",
+            |      "isSuspicious": ${allowCheatingScenario && !isAbsolutelyLoyal},
             |      "thread": [
             |        {"speaker": "nama kontak", "text": "pesan pertama"},
             |        {"speaker": "$characterName", "text": "balasan karakter"},
@@ -291,16 +329,16 @@ class GeminiApiService {
             |    }
             |  ],
             |  "callLogs": [
-            |    {"name": "nama kontak", "phoneNumber": "+62 812-••••-xxxx", "callType": "Keluar", "duration": "08m 15d", "time": "22:40", "isSuspicious": false}
+            |    {"name": "nama kontak", "phoneNumber": "+62 812-••••-xxxx", "callType": "Keluar", "duration": "08m 15d", "time": "12:15", "isSuspicious": false}
             |  ],
             |  "diaryEntries": [
-            |    {"dateLabel": "Hari Ini • 23:35", "mood": "suasana hati", "title": "judul diary", "content": "isi diary 2-3 kalimat yang merujuk obrolan terbaru"}
+            |    {"dateLabel": "Hari Ini • $timeContextBlock", "mood": "suasana hati", "title": "judul diary", "content": "isi diary 2-3 kalimat yang merujuk obrolan & jam terbaru"}
             |  ],
             |  "bedsideNotes": [
-            |    {"title": "judul catatan", "body": "isi poin catatan", "updatedAt": "23:10", "isPinned": true}
+            |    {"title": "judul catatan", "body": "isi poin catatan", "updatedAt": "$timeContextBlock", "isPinned": true}
             |  ],
             |  "mapLocations": [
-            |    {"placeName": "nama lokasi realistis Indonesia (JANGAN pakai lounge lantai 4)", "addressHint": "detail aktivitas", "timeLabel": "Sekarang", "isCurrent": true, "isSuspicious": false}
+            |    {"placeName": "nama lokasi realistis Indonesia (JANGAN pakai lounge lantai 4)", "addressHint": "detail aktivitas", "timeLabel": "$timeContextBlock", "isCurrent": true, "isSuspicious": false}
             |  ],
             |  "screenActivities": [
             |    {"appName": "Nama Aplikasi", "minutesUsed": 85}
@@ -308,7 +346,7 @@ class GeminiApiService {
             |  "contacts": [
             |    {"name": "nama kontak", "relationTag": "hubungan", "number": "+62 8xx-xxxx-xxxx", "secretNote": "catatan tersembunyi", "isSuspicious": false}
             |  ],
-            |  "summaryForChatContext": "Ringkasan 3-4 kalimat tentang isi HP saat ini (nama orang yang dihubungi, lokasi di GPS, isi Echo Chat/Diary/Memo, serta kebohongan/kejujuran aktif) agar AI di ruang chat mengingat semuanya."
+            |  "summaryForChatContext": "Ringkasan 3-4 kalimat tentang isi HP terbaru (jam virtual, nama orang yang dihubungi, janji/lokasi di GPS, isi Echo Chat/Pesan, serta sikap karakter) agar AI di ruang chat mengingat semuanya."
             |}
         """.trimMargin()
 
@@ -648,7 +686,7 @@ class GeminiApiService {
         }.orEmpty()
 
         val phoneMemoryBlock = phoneContextSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { summary ->
-            "\n\nKONDISI ISI HP PRIBADI & EKONOMI VIRTUAL SAAT INI (SINKRONISASI DUA ARA — INGAT ANGKA SALDO, KERJAAN, UTANG, HADIAH & STATUS DI BAWAH INI DENGAN AKURAT SAAT NGOBROL):\n$summary"
+            "\n\nKONDISI DUNIA CERITA, JAM VIRTUAL HP, KESETIAAN, JANJI & EKONOMI SAAT INI (PATUHI KONSISTENSI DETAIL INI & ATURAN LARANGAN META):\n$summary"
         }.orEmpty()
 
         val continuationBlock = continuationDirective?.trim()?.takeIf { it.isNotEmpty() }?.let { dir ->

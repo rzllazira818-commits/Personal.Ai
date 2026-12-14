@@ -70,6 +70,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Stop
@@ -619,6 +620,61 @@ fun ChatScreen(
                         onClick = onOpenDiamondShop,
                         testTagName = "chat_diamond_pill"
                     )
+
+                    if (uiState.virtualClockLabel.isNotBlank() && character != null) {
+                        AssistChip(
+                            onClick = viewModel::requestOpenCharacterPhone,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = "Jam virtual HP karakter",
+                                    tint = if (uiState.isLeftAlone) Color(0xFFFDE047) else Color(0xFF38BDF8),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (uiState.isLeftAlone) {
+                                        "${uiState.virtualClockLabel} • Sendiri"
+                                    } else {
+                                        uiState.virtualClockLabel
+                                    },
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = Color(0x99101726),
+                                labelColor = if (uiState.isLeftAlone) Color(0xFFFEF08A) else Color(0xFFBAE6FD)
+                            ),
+                            border = AssistChipDefaults.assistChipBorder(
+                                enabled = true,
+                                borderColor = if (uiState.isLeftAlone) Color(0x88FBBF24) else Color(0x6638BDF8)
+                            ),
+                            modifier = Modifier.testTag("chat_virtual_clock_chip")
+                        )
+                    }
+
+                    if (uiState.pendingWorkShiftsCount > 0 && character != null) {
+                        AssistChip(
+                            onClick = viewModel::returnFromWorkAndGreet,
+                            enabled = !uiState.isTyping,
+                            label = {
+                                Text(
+                                    text = "🏠 Pulang Kerja (${uiState.pendingWorkShiftsCount}x)",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = Color(0x991E1B4B),
+                                labelColor = Color(0xFFDDD6FE)
+                            ),
+                            border = AssistChipDefaults.assistChipBorder(
+                                enabled = !uiState.isTyping,
+                                borderColor = Color(0x88A78BFA)
+                            ),
+                            modifier = Modifier.testTag("chat_return_from_work_chip")
+                        )
+                    }
 
                     val isCooldownActive = !uiState.isOwnerAccount &&
                         uiState.sessionEnergyRemaining <= 0 &&

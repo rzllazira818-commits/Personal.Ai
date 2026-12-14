@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.CharacterEntity
+import com.example.data.preferences.DiamondEconomy
 import com.example.data.repository.PersonaRepository
+import com.example.data.repository.PhoneSyncRequiresDiamondsException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -18,6 +20,10 @@ data class CharacterPhoneUiState(
     val character: CharacterEntity? = null,
     val phoneData: CharacterPhoneData? = null,
     val economyState: CharacterPhoneEconomyState? = null,
+    val virtualNowMs: Long = System.currentTimeMillis(),
+    val dailySyncCouponsRemaining: Int = DiamondEconomy.DAILY_FREE_PHONE_SYNC_COUPONS,
+    val syncCooldownRemainingMs: Long = 0L,
+    val diamondBalance: Int = 0,
     val activeApp: PhoneAppId? = null,
     val selectedMessageIndex: Int? = null,
     val selectedPhotoPath: String? = null,
@@ -25,6 +31,9 @@ data class CharacterPhoneUiState(
     val syncError: String? = null,
     val economyNotice: String? = null,
     val economyNoticeIsError: Boolean = false,
+    val paidSyncEligibilityDialog: PhoneSyncEligibility? = null,
+    val clearMessagesConfirmSecret: Boolean? = null,
+    val showClockControlDialog: Boolean = false,
     val isLoading: Boolean = true
 )
 
@@ -39,6 +48,10 @@ class CharacterPhoneViewModel(
     private val isSyncingFlow = MutableStateFlow(false)
     private val syncErrorFlow = MutableStateFlow<String?>(null)
     private val economyNoticeFlow = MutableStateFlow<Pair<String, Boolean>?>(null)
+    private val paidSyncDialogFlow = MutableStateFlow<PhoneSyncEligibility?>(null)
+    private val clearMessagesConfirmSecretFlow = MutableStateFlow<Boolean?>(null)
+    private val showClockControlDialogFlow = MutableStateFlow(false)
+    private val nowTickerFlow = MutableStateFlow(System.currentTimeMillis())
 
     private val repoDataFlow = combine(
         repository.observeCharacter(characterId),
@@ -69,22 +82,49 @@ class CharacterPhoneViewModel(
         PhoneUiControls(app, msgIdx, photoPath, isSyncing, syncError)
     }
 
+    private val modalStateFlow = combine(
+        economyNoticeFlow,
+        paidSyncDialogFlow,
+        clearMessagesConfirmSecretFlow,
+        showClockControlDialogFlow
+    ) { notice, paidDialog, clearSecret, showClock ->
+        PhoneModalControls(notice, paidDialog, clearSecret, showClock)
+    }
+
     val uiState: StateFlow<CharacterPhoneUiState> = combine(
         repoDataFlow,
         navStateFlow,
-        economyNoticeFlow
-    ) { (character, phoneData, economy), controls, notice ->
+        modalStateFlow,
+        repository.settingsFlow,
+        nowTickerFlow
+    ) { (character, phoneData, economy), controls, modals, settings, nowMs ->
+        val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(
+            virtualClockOffsetMs = economy?.virtualClockOffsetMs ?: 0L,
+            realNowMs = nowMs
+        )
+        val syncEval = PhoneSyncPolicy.evaluate(
+            lastPhoneSyncAt = economy?.lastPhoneSyncAt ?: 0L,
+            dailyCouponsRemaining = settings.dailyPhoneSyncCouponsRemaining,
+            nowMs = nowMs
+        )
         CharacterPhoneUiState(
             character = character,
             phoneData = phoneData,
             economyState = economy,
+            virtualNowMs = virtualNowMs,
+            dailySyncCouponsRemaining = syncEval.couponsRemaining,
+            syncCooldownRemainingMs = syncEval.cooldownRemainingMs,
+            diamondBalance = settings.diamondBalance,
             activeApp = controls.activeApp,
             selectedMessageIndex = controls.selectedMessageIndex,
             selectedPhotoPath = controls.selectedPhotoPath,
             isSyncing = controls.isSyncing,
             syncError = controls.syncError,
-            economyNotice = notice?.first,
-            economyNoticeIsError = notice?.second ?: false,
+            economyNotice = modals.notice?.first,
+            economyNoticeIsError = modals.notice?.second ?: false,
+            paidSyncEligibilityDialog = modals.paidDialog,
+            clearMessagesConfirmSecret = modals.clearSecret,
+            showClockControlDialog = modals.showClock,
             isLoading = false
         )
     }.stateIn(
@@ -101,28 +141,133 @@ class CharacterPhoneViewModel(
         val syncError: String?
     )
 
+    private data class PhoneModalControls(
+        val notice: Pair<String, Boolean>?,
+        val paidDialog: PhoneSyncEligibility?,
+        val clearSecret: Boolean?,
+        val showClock: Boolean
+    )
+
     init {
-        refreshPhoneWithAi()
         viewModelScope.launch {
+            repository.ensurePhoneInitializedForView(characterId)
             repository.settleCharacterPassiveIncome(characterId)
             while (isActive) {
                 delay(15_000L)
+                nowTickerFlow.value = System.currentTimeMillis()
                 repository.settleCharacterPassiveIncome(characterId)
             }
         }
     }
 
-    fun refreshPhoneWithAi() {
+    fun requestSyncPhone() {
         if (isSyncingFlow.value) return
         isSyncingFlow.value = true
         syncErrorFlow.value = null
 
         viewModelScope.launch {
-            val result = repository.syncCharacterPhoneWithAi(characterId)
+            val result = repository.syncCharacterPhoneWithAi(
+                characterId = characterId,
+                forceWithDiamonds = false
+            )
             isSyncingFlow.value = false
-            result.onFailure { err ->
+            nowTickerFlow.value = System.currentTimeMillis()
+            result.onSuccess { msg ->
+                economyNoticeFlow.value = msg to false
+            }.onFailure { err ->
+                if (err is PhoneSyncRequiresDiamondsException) {
+                    paidSyncDialogFlow.value = err.eligibility
+                } else {
+                    syncErrorFlow.value = err.message ?: "Gagal menyinkronkan isi HP karakter."
+                }
+            }
+        }
+    }
+
+    fun confirmPaidPhoneSync() {
+        paidSyncDialogFlow.value = null
+        if (isSyncingFlow.value) return
+        isSyncingFlow.value = true
+        syncErrorFlow.value = null
+
+        viewModelScope.launch {
+            val result = repository.syncCharacterPhoneWithAi(
+                characterId = characterId,
+                forceWithDiamonds = true
+            )
+            isSyncingFlow.value = false
+            nowTickerFlow.value = System.currentTimeMillis()
+            result.onSuccess { msg ->
+                economyNoticeFlow.value = msg to false
+            }.onFailure { err ->
                 syncErrorFlow.value = err.message ?: "Gagal menyinkronkan isi HP karakter."
             }
+        }
+    }
+
+    fun dismissPaidPhoneSyncDialog() {
+        paidSyncDialogFlow.value = null
+    }
+
+    fun openClockControlDialog() {
+        showClockControlDialogFlow.value = true
+    }
+
+    fun dismissClockControlDialog() {
+        showClockControlDialogFlow.value = false
+    }
+
+    fun shiftVirtualClock(hours: Int) {
+        runEconomyAction {
+            repository.shiftVirtualClockHours(characterId, hours).also {
+                nowTickerFlow.value = System.currentTimeMillis()
+            }
+        }
+    }
+
+    fun setVirtualClockTime(hour: Int, minute: Int) {
+        runEconomyAction {
+            repository.setVirtualClockTime(characterId, hour, minute).also {
+                nowTickerFlow.value = System.currentTimeMillis()
+            }
+        }
+    }
+
+    fun resetVirtualClock() {
+        runEconomyAction {
+            repository.resetVirtualClockToRealWib(characterId).also {
+                nowTickerFlow.value = System.currentTimeMillis()
+            }
+        }
+    }
+
+    fun toggleLeftAlone(isLeftAlone: Boolean, reason: String) {
+        runEconomyAction {
+            repository.setLeftAloneStatus(characterId, isLeftAlone, reason)
+        }
+    }
+
+    fun deletePhoneMessageThread(isSecret: Boolean, index: Int) {
+        selectedMessageIndexFlow.value = null
+        runEconomyAction {
+            repository.deletePhoneMessageThread(characterId, isSecret, index)
+        }
+    }
+
+    fun requestClearPhoneMessages(isSecret: Boolean) {
+        clearMessagesConfirmSecretFlow.value = isSecret
+    }
+
+    fun dismissClearPhoneMessages() {
+        clearMessagesConfirmSecretFlow.value = null
+    }
+
+    fun confirmClearPhoneMessages() {
+        val isSecret = clearMessagesConfirmSecretFlow.value ?: return
+        clearMessagesConfirmSecretFlow.value = null
+        selectedMessageIndexFlow.value = null
+        runEconomyAction {
+            repository.clearPhoneMessages(characterId, isSecret)
         }
     }
 

@@ -227,4 +227,32 @@ class CharacterPhoneEconomyUnitTest {
         )
         assertTrue(reaction.contains("Sienna"))
     }
+
+    @Test
+    fun `work missions have virtual durations and repeated shifts without chat gently lower loyalty`() {
+        val dynamicChar = makeChar("c_dyn", "Klara", "Ceria dan ekspresif", VoicePreset.CERIA)
+        val loyalChar = makeChar("c_mutlak", "Hana", "Setia mutlak hanya padamu selamanya", VoicePreset.MANJA_LEMBUT)
+
+        val missions = CharacterPhoneEconomyEngine.getWorkMissionsForCharacter(dynamicChar)
+        assertEquals(60, missions.first().virtualDurationMinutes)
+        assertEquals("1 Jam", missions.first().durationLabel)
+        assertTrue(missions.all { it.virtualDurationMinutes >= 60 })
+
+        assertEquals(0, CharacterPhoneEconomyEngine.evaluateWorkShiftLoyaltyDelta(1))
+        assertEquals(-1, CharacterPhoneEconomyEngine.evaluateWorkShiftLoyaltyDelta(2))
+        assertEquals(-2, CharacterPhoneEconomyEngine.evaluateWorkShiftLoyaltyDelta(3))
+        assertEquals(-3, CharacterPhoneEconomyEngine.evaluateWorkShiftLoyaltyDelta(4))
+
+        val cumulativeDelta = (1..4).sumOf { CharacterPhoneEconomyEngine.evaluateWorkShiftLoyaltyDelta(it) }
+        assertEquals(-6, cumulativeDelta)
+
+        val beforeDynamic = com.example.ui.phone.CharacterPhoneGenerator.computeLoyaltyProfile(dynamicChar, emptyList(), 0)
+        val afterDynamic = com.example.ui.phone.CharacterPhoneGenerator.computeLoyaltyProfile(dynamicChar, emptyList(), cumulativeDelta)
+        assertTrue(afterDynamic.percent < beforeDynamic.percent)
+
+        val afterLoyal = com.example.ui.phone.CharacterPhoneGenerator.computeLoyaltyProfile(loyalChar, emptyList(), cumulativeDelta)
+        assertTrue(afterLoyal.isAbsolutelyLoyal)
+        assertFalse(afterLoyal.allowCheatingScenario)
+        assertTrue(afterLoyal.percent >= 90)
+    }
 }

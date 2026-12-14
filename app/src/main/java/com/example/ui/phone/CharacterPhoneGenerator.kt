@@ -566,7 +566,10 @@ object CharacterPhoneGenerator {
         messages: List<ChatMessageEntity>,
         unlockedCards: List<GachaCardEntity>,
         poolCards: List<GachaPoolCardEntity>,
-        loyaltyProfile: LoyaltyProfile = computeLoyaltyProfile(character, messages)
+        loyaltyProfile: LoyaltyProfile = computeLoyaltyProfile(character, messages),
+        virtualNowMs: Long = System.currentTimeMillis(),
+        isLeftAlone: Boolean = false,
+        leftAloneReason: String = ""
     ): CharacterPhoneData {
         val name = character.name
         val loyaltyPercent = loyaltyProfile.percent
@@ -603,13 +606,17 @@ object CharacterPhoneGenerator {
                 "Kesetiaanku tetap utuh buat kamu. Obrolan tadi bikin malamku terasa hangat."
         }
 
+        val nowHHmm = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+        val futureTargetMs = virtualNowMs + (2 * 3_600_000L)
+        val futureHHmm = VirtualClockHelper.formatTimeHHmm(futureTargetMs)
+
         val regularMessages = buildList {
             if (!lastUserMsg.isNullOrBlank()) {
                 add(
                     PhoneMessageItem(
                         sender = "Kamu (Chat Utama)",
                         preview = lastUserMsg,
-                        time = "Baru saja",
+                        time = nowHHmm,
                         isSuspicious = false,
                         fullThread = messages.takeLast(6).map {
                             (if (it.role == "user") "Kamu" else name) to it.content
@@ -621,11 +628,13 @@ object CharacterPhoneGenerator {
                 PhoneMessageItem(
                     sender = friendName,
                     preview = if (hasAffairScenario) {
-                        "Eh serius kamu tadi mampir ke $randomVenue bareng $thirdPartyShort?"
+                        "Eh serius kamu nanti jam $futureHHmm jadi ketemu di $randomVenue bareng $thirdPartyShort?"
+                    } else if (isLeftAlone) {
+                        "Lagi sendirian dulu ya $name (${leftAloneReason.ifBlank { "lagi ditinggal sebentar" }})? Jangan lupa kabari dia nanti!"
                     } else {
                         "Jangan lupa istirahat ya $name, salam buat pasanganmu juga!"
                     },
-                    time = "21:14",
+                    time = nowHHmm,
                     isSuspicious = hasAffairScenario,
                     fullThread = if (hasAffairScenario) {
                         listOf(
@@ -660,19 +669,19 @@ object CharacterPhoneGenerator {
             listOf(
                 PhoneMessageItem(
                     sender = "$randomThirdParty (Terkunci)",
-                    preview = "Jangan lupa ya nanti ketemu di $randomVenue, kabari kalau sudah jalan.",
-                    time = "22:48",
+                    preview = "Jangan lupa ya jam $futureHHmm nanti ketemu di $randomVenue, kabari kalau sudah jalan.",
+                    time = nowHHmm,
                     isSuspicious = true,
                     fullThread = listOf(
-                        thirdPartyShort to "Malam ini jadi mampir ke $randomVenue kan?",
+                        thirdPartyShort to "Nanti jam $futureHHmm jadi mampir ke $randomVenue kan?",
                         name to "Bentar ya, aku lagi bales chat dia dulu biar nggak curiga.",
-                        thirdPartyShort to "Oke, aku tunggu di $randomVenue. Jangan lupa hapus notif chat ini ya."
+                        thirdPartyShort to "Oke, aku tunggu di $randomVenue jam $futureHHmm. Jangan lupa hapus notif chat ini ya."
                     )
                 ),
                 PhoneMessageItem(
                     sender = "$friendShort (Arsip Pribadi)",
                     preview = "Pokoknya aku bilang ke dia tadi lagi lembur kerja.",
-                    time = "21:55",
+                    time = nowHHmm,
                     isSuspicious = true,
                     fullThread = listOf(
                         name to "Kalau dia nanya, bilang aja aku tadi ketemu klien ya.",
@@ -1025,5 +1034,192 @@ object CharacterPhoneGenerator {
             .replace(Regex("\\bMr\\.?\\s*K\\b", RegexOption.IGNORE_CASE), replacementName.substringBefore(" ("))
             .replace(Regex("Skyline Lounge\\s*Lt\\.?\\s*4", RegexOption.IGNORE_CASE), replacementVenue)
             .replace(Regex("lounge\\s*lantai\\s*4", RegexOption.IGNORE_CASE), replacementVenue)
+    }
+
+    fun mergePhoneDataAppendOnly(
+        existing: CharacterPhoneData?,
+        incoming: CharacterPhoneData
+    ): CharacterPhoneData {
+        if (existing == null) return incoming
+
+        fun appendMessages(
+            oldList: List<PhoneMessageItem>,
+            newList: List<PhoneMessageItem>
+        ): List<PhoneMessageItem> {
+            val result = oldList.toMutableList()
+            newList.forEach { candidate ->
+                val isDuplicate = result.any { old ->
+                    old.sender.equals(candidate.sender, ignoreCase = true) &&
+                        old.preview.equals(candidate.preview, ignoreCase = true) &&
+                        old.time.equals(candidate.time, ignoreCase = true)
+                }
+                if (!isDuplicate) {
+                    result.add(candidate)
+                }
+            }
+            return result
+        }
+
+        val mergedRegular = appendMessages(existing.regularMessages, incoming.regularMessages)
+        val mergedEcho = appendMessages(existing.echoSecretChats, incoming.echoSecretChats)
+
+        val mergedCalls = (existing.callLogs + incoming.callLogs.filter { inc ->
+            existing.callLogs.none { old ->
+                old.name.equals(inc.name, ignoreCase = true) &&
+                    old.time == inc.time &&
+                    old.callType == inc.callType
+            }
+        }).takeLast(30)
+
+        val mergedDiary = (existing.diaryEntries + incoming.diaryEntries.filter { inc ->
+            existing.diaryEntries.none { old -> old.title == inc.title && old.content == inc.content }
+        }).takeLast(20)
+
+        val mergedNotes = (existing.bedsideNotes + incoming.bedsideNotes.filter { inc ->
+            existing.bedsideNotes.none { old -> old.title == inc.title && old.body == inc.body }
+        }).takeLast(20)
+
+        val demotedOldMaps = existing.mapLocations.map { it.copy(isCurrent = false) }
+        val newMaps = incoming.mapLocations.filter { inc ->
+            demotedOldMaps.none { old ->
+                old.placeName.equals(inc.placeName, ignoreCase = true) && old.timeLabel == inc.timeLabel
+            }
+        }
+        val mergedMaps = (demotedOldMaps + newMaps).ifEmpty { incoming.mapLocations }.takeLast(12)
+
+        val mergedContacts = (existing.contacts + incoming.contacts.filter { inc ->
+            existing.contacts.none { old -> old.name.equals(inc.name, ignoreCase = true) }
+        })
+
+        return incoming.copy(
+            regularMessages = mergedRegular,
+            echoSecretChats = mergedEcho,
+            callLogs = mergedCalls,
+            diaryEntries = mergedDiary,
+            bedsideNotes = mergedNotes,
+            mapLocations = mergedMaps,
+            contacts = mergedContacts
+        )
+    }
+
+    fun toJsonString(
+        data: CharacterPhoneData,
+        summaryForChatContext: String = buildSummaryFromPhoneData(data)
+    ): String {
+        fun serializeMessages(list: List<PhoneMessageItem>): JSONArray {
+            val arr = JSONArray()
+            list.forEach { item ->
+                val threadArr = JSONArray()
+                item.fullThread.forEach { (speaker, text) ->
+                    threadArr.put(
+                        JSONObject().apply {
+                            put("speaker", speaker)
+                            put("text", text)
+                        }
+                    )
+                }
+                arr.put(
+                    JSONObject().apply {
+                        put("sender", item.sender)
+                        put("preview", item.preview)
+                        put("time", item.time)
+                        put("isSuspicious", item.isSuspicious)
+                        put("thread", threadArr)
+                    }
+                )
+            }
+            return arr
+        }
+
+        val callsArr = JSONArray().apply {
+            data.callLogs.forEach { c ->
+                put(
+                    JSONObject().apply {
+                        put("name", c.name)
+                        put("phoneNumber", c.phoneNumber)
+                        put("callType", c.callType)
+                        put("duration", c.duration)
+                        put("time", c.time)
+                        put("isSuspicious", c.isSuspicious)
+                    }
+                )
+            }
+        }
+        val diaryArr = JSONArray().apply {
+            data.diaryEntries.forEach { d ->
+                put(
+                    JSONObject().apply {
+                        put("dateLabel", d.dateLabel)
+                        put("mood", d.mood)
+                        put("title", d.title)
+                        put("content", d.content)
+                    }
+                )
+            }
+        }
+        val notesArr = JSONArray().apply {
+            data.bedsideNotes.forEach { n ->
+                put(
+                    JSONObject().apply {
+                        put("title", n.title)
+                        put("body", n.body)
+                        put("updatedAt", n.updatedAt)
+                        put("isPinned", n.isPinned)
+                    }
+                )
+            }
+        }
+        val mapsArr = JSONArray().apply {
+            data.mapLocations.forEach { m ->
+                put(
+                    JSONObject().apply {
+                        put("placeName", m.placeName)
+                        put("addressHint", m.addressHint)
+                        put("timeLabel", m.timeLabel)
+                        put("isCurrent", m.isCurrent)
+                        put("isSuspicious", m.isSuspicious)
+                    }
+                )
+            }
+        }
+        val screenArr = JSONArray().apply {
+            data.screenActivities.forEach { s ->
+                put(
+                    JSONObject().apply {
+                        put("appName", s.appName)
+                        put("minutesUsed", s.minutesUsed)
+                    }
+                )
+            }
+        }
+        val contactsArr = JSONArray().apply {
+            data.contacts.forEach { ct ->
+                put(
+                    JSONObject().apply {
+                        put("name", ct.name)
+                        put("relationTag", ct.relationTag)
+                        put("number", ct.number)
+                        put("secretNote", ct.secretNote)
+                        put("isSuspicious", ct.isSuspicious)
+                    }
+                )
+            }
+        }
+
+        return JSONObject().apply {
+            put("voiceMemoTitle", data.voiceMemoTitle)
+            put("voiceMemoDuration", data.voiceMemoDuration)
+            put("voiceMemoTranscript", data.voiceMemoTranscript)
+            put("diarySnippet", data.diarySnippet)
+            put("regularMessages", serializeMessages(data.regularMessages))
+            put("echoSecretChats", serializeMessages(data.echoSecretChats))
+            put("callLogs", callsArr)
+            put("diaryEntries", diaryArr)
+            put("bedsideNotes", notesArr)
+            put("mapLocations", mapsArr)
+            put("screenActivities", screenArr)
+            put("contacts", contactsArr)
+            put("summaryForChatContext", summaryForChatContext)
+        }.toString()
     }
 }

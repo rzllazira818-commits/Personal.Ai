@@ -303,7 +303,15 @@ data class CharacterPhoneEconomyEntity(
     val userJobLevel: Int = 1,
     val characterJobLevel: Int = 1,
     val lastPassiveIncomeAt: Long = 0L,
-    val workGearIdsJson: String = "[]"
+    val workGearIdsJson: String = "[]",
+    val lastPhoneSyncAt: Long = 0L,
+    val virtualClockOffsetMs: Long = 0L,
+    val isLeftAlone: Boolean = false,
+    val leftAloneReason: String = "",
+    val pendingAppointmentsJson: String = "[]",
+    val consecutiveWorkShiftsWithoutChat: Int = 0,
+    val lastWorkShiftTitle: String = "",
+    val pendingWorkReturnNote: String = ""
 )
 
 enum class AffinityTier(

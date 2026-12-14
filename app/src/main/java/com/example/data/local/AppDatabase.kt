@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GiftCodeEntity::class,
         CharacterPhoneEconomyEntity::class
     ],
-    version = 11,
+    version = 13,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -233,6 +233,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE character_phone_economies ADD COLUMN lastPhoneSyncAt INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE character_phone_economies ADD COLUMN virtualClockOffsetMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE character_phone_economies ADD COLUMN isLeftAlone INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE character_phone_economies ADD COLUMN leftAloneReason TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE character_phone_economies ADD COLUMN pendingAppointmentsJson TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
+        private val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE character_phone_economies ADD COLUMN consecutiveWorkShiftsWithoutChat INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE character_phone_economies ADD COLUMN lastWorkShiftTitle TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE character_phone_economies ADD COLUMN pendingWorkReturnNote TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -250,7 +268,9 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_7_8,
                         MIGRATION_8_9,
                         MIGRATION_9_10,
-                        MIGRATION_10_11
+                        MIGRATION_10_11,
+                        MIGRATION_11_12,
+                        MIGRATION_12_13
                     )
                     .build()
                     .also { INSTANCE = it }

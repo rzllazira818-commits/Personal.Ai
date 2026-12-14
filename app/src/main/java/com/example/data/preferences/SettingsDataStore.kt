@@ -35,6 +35,11 @@ object DiamondEconomy {
     const val COST_ADULT_MODE_30_DAYS = 120
     const val COST_CORE_MEMORY = 120
     const val COST_SKIP_COOLDOWN = 15
+    const val COST_FORCE_PHONE_SYNC = 20
+
+    const val PHONE_SYNC_COOLDOWN_MINUTES = 30L
+    const val PHONE_SYNC_COOLDOWN_MILLIS = PHONE_SYNC_COOLDOWN_MINUTES * 60L * 1000L
+    const val DAILY_FREE_PHONE_SYNC_COUPONS = 5
 
     const val MAX_SESSION_ENERGY = 15
     const val ENERGY_COOLDOWN_MINUTES = 30L
@@ -139,6 +144,12 @@ object DiamondEconomy {
 
     fun todayDateKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
+    fun todayWibDateKey(nowMs: Long = System.currentTimeMillis()): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        sdf.timeZone = java.util.TimeZone.getTimeZone("Asia/Jakarta")
+        return sdf.format(Date(nowMs))
+    }
+
     fun formatDiamonds(amount: Int): String {
         val formatter = NumberFormat.getIntegerInstance(Locale("id", "ID"))
         return formatter.format(amount)
@@ -212,7 +223,8 @@ data class AppSettings(
     val accountUsername: String? = null,
     val accountEmail: String? = null,
     val ownedServerItems: Set<String> = emptySet(),
-    val serverHistory: List<ServerHistoryEntry> = emptyList()
+    val serverHistory: List<ServerHistoryEntry> = emptyList(),
+    val dailyPhoneSyncCouponsRemaining: Int = DiamondEconomy.DAILY_FREE_PHONE_SYNC_COUPONS
 ) {
     val isAccountSignedIn: Boolean
         get() = !authToken.isNullOrBlank() || isGoogleSignedIn
@@ -315,6 +327,8 @@ class SettingsDataStore(private val context: Context) {
     private val keyLastSyncedSupabaseSaldo = intPreferencesKey("velvet_last_synced_supabase_saldo")
     private val keyPendingDiamondDelta = intPreferencesKey("velvet_pending_diamond_delta")
     private val keyLastSyncedAccountId = stringPreferencesKey("velvet_last_synced_saldo_account_id")
+    private val keyDailyPhoneSyncDate = stringPreferencesKey("velvet_daily_phone_sync_date")
+    private val keyDailyPhoneSyncCoupons = intPreferencesKey("velvet_daily_phone_sync_coupons")
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val storedModel = prefs[keyModelName]
@@ -327,6 +341,14 @@ class SettingsDataStore(private val context: Context) {
         val today = DiamondEconomy.todayDateKey()
         val storedDate = prefs[keyMissionDate]
         val isSameDay = storedDate == today
+        val todayWib = DiamondEconomy.todayWibDateKey()
+        val isSamePhoneSyncDay = prefs[keyDailyPhoneSyncDate] == todayWib
+        val phoneSyncCoupons = if (isSamePhoneSyncDay) {
+            (prefs[keyDailyPhoneSyncCoupons] ?: DiamondEconomy.DAILY_FREE_PHONE_SYNC_COUPONS)
+                .coerceIn(0, DiamondEconomy.DAILY_FREE_PHONE_SYNC_COUPONS)
+        } else {
+            DiamondEconomy.DAILY_FREE_PHONE_SYNC_COUPONS
+        }
 
         val now = System.currentTimeMillis()
         val googleSignedIn = prefs[keyGoogleSignedIn] ?: false
@@ -424,7 +446,8 @@ class SettingsDataStore(private val context: Context) {
             accountUsername = accountUsername,
             accountEmail = accountEmail,
             ownedServerItems = ownedServerItems,
-            serverHistory = serverHistory
+            serverHistory = serverHistory,
+            dailyPhoneSyncCouponsRemaining = phoneSyncCoupons
         )
     }
 
@@ -1332,5 +1355,25 @@ class SettingsDataStore(private val context: Context) {
                 )
             )
         }
+    }
+
+    suspend fun consumeDailyPhoneSyncCoupon(): Boolean {
+        val todayWib = DiamondEconomy.todayWibDateKey()
+        var consumed = false
+        context.settingsDataStore.edit { prefs ->
+            val current = if (prefs[keyDailyPhoneSyncDate] == todayWib) {
+                (prefs[keyDailyPhoneSyncCoupons] ?: DiamondEconomy.DAILY_FREE_PHONE_SYNC_COUPONS)
+                    .coerceIn(0, DiamondEconomy.DAILY_FREE_PHONE_SYNC_COUPONS)
+            } else {
+                prefs[keyDailyPhoneSyncDate] = todayWib
+                DiamondEconomy.DAILY_FREE_PHONE_SYNC_COUPONS
+            }
+            if (current > 0) {
+                prefs[keyDailyPhoneSyncCoupons] = current - 1
+                prefs[keyDailyPhoneSyncDate] = todayWib
+                consumed = true
+            }
+        }
+        return consumed
     }
 }

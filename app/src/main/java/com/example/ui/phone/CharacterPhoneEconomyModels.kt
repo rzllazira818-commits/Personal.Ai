@@ -42,8 +42,16 @@ data class WorkMissionSpec(
     val minJobsRequired: Int,
     val challengeQuestion: String,
     val challengeOptions: List<String>,
-    val correctOptionIndex: Int
-)
+    val correctOptionIndex: Int,
+    val virtualDurationMinutes: Int = 60
+) {
+    val durationLabel: String
+        get() = when {
+            virtualDurationMinutes % 60 == 0 -> "${virtualDurationMinutes / 60} Jam"
+            virtualDurationMinutes > 60 -> "${virtualDurationMinutes / 60}j ${virtualDurationMinutes % 60}m"
+            else -> "$virtualDurationMinutes Menit"
+        }
+}
 
 enum class ShopItemCategory {
     GIFT,
@@ -146,7 +154,15 @@ data class CharacterPhoneEconomyState(
     val userJobLevel: Int = 1,
     val characterJobLevel: Int = 1,
     val lastPassiveIncomeAt: Long = System.currentTimeMillis(),
-    val ownedWorkGearIds: List<String> = emptyList()
+    val ownedWorkGearIds: List<String> = emptyList(),
+    val lastPhoneSyncAt: Long = 0L,
+    val virtualClockOffsetMs: Long = 0L,
+    val isLeftAlone: Boolean = false,
+    val leftAloneReason: String = "",
+    val pendingAppointments: List<PhoneAppointmentItem> = emptyList(),
+    val consecutiveWorkShiftsWithoutChat: Int = 0,
+    val lastWorkShiftTitle: String = "",
+    val pendingWorkReturnNote: String = ""
 )
 
 data class GiftEvaluationResult(
@@ -483,7 +499,8 @@ object CharacterPhoneEconomyEngine {
                 minJobsRequired = 0,
                 challengeQuestion = "Pilih kode resi paket prioritas yang valid untuk rute #VLT-$codeSuffix:",
                 challengeOptions = listOf("VLT-$codeSuffix", "ERR-000", "XXX-999"),
-                correctOptionIndex = 0
+                correctOptionIndex = 0,
+                virtualDurationMinutes = 60
             ),
             WorkMissionSpec(
                 id = "work_admin",
@@ -498,7 +515,8 @@ object CharacterPhoneEconomyEngine {
                     "Mohon maaf atas keterlambatannya Kak, kami bantu lacak resinya sekarang ya.",
                     "Cancel aja kalau nggak sabar."
                 ),
-                correctOptionIndex = 1
+                correctOptionIndex = 1,
+                virtualDurationMinutes = 90
             ),
             WorkMissionSpec(
                 id = "work_freelance",
@@ -513,7 +531,8 @@ object CharacterPhoneEconomyEngine {
                     "Emas Hangat, Krem & Hitam Elegan",
                     "Abu-abu Polos Tanpa Teks"
                 ),
-                correctOptionIndex = 1
+                correctOptionIndex = 1,
+                virtualDurationMinutes = 120
             ),
             WorkMissionSpec(
                 id = "work_overtime",
@@ -524,9 +543,24 @@ object CharacterPhoneEconomyEngine {
                 minJobsRequired = 2,
                 challengeQuestion = "Hitung total bersih: Pendapatan Rp 250.000 dikurangi biaya admin Rp 35.000 =",
                 challengeOptions = listOf("Rp 205.000", "Rp 225.000", "Rp 215.000"),
-                correctOptionIndex = 2
+                correctOptionIndex = 2,
+                virtualDurationMinutes = 180
             )
         )
+    }
+
+    /**
+     * Evaluates loyalty impact of completing consecutive work shifts without returning to main chat.
+     * Shift 1 has 0 penalty (character waits patiently); repeated consecutive shifts gradually reduce
+     * loyalty because the character feels lonely and neglected.
+     */
+    fun evaluateWorkShiftLoyaltyDelta(consecutiveShiftNumber: Int): Int {
+        return when {
+            consecutiveShiftNumber <= 1 -> 0
+            consecutiveShiftNumber == 2 -> -1
+            consecutiveShiftNumber == 3 -> -2
+            else -> -3
+        }
     }
 
     fun getShopCatalogForCharacter(character: CharacterEntity): List<PhoneShopItem> {
@@ -997,6 +1031,12 @@ object CharacterPhoneEconomyEngine {
                 append("Utang Bank: Tidak ada utang aktif. ")
             }
             append("Kesetiaan saat ini: $loyaltyPercent%. ")
+            if (state.consecutiveWorkShiftsWithoutChat > 0) {
+                append("User sedang bekerja (${state.consecutiveWorkShiftsWithoutChat} shift berturut-turut, terakhir: ${state.lastWorkShiftTitle.ifBlank { "kerja" }}) dan belum kembali ke obrolan. ")
+            }
+            if (state.pendingWorkReturnNote.isNotBlank()) {
+                append("${state.pendingWorkReturnNote} ")
+            }
             if (state.lastReactionMessage.isNotBlank()) {
                 append("Kejadian ekonomi/hadiah terakhir: ${state.lastReactionMessage}")
             }
@@ -1042,7 +1082,15 @@ object CharacterPhoneEconomyEngine {
                 userJobLevel = 1,
                 characterJobLevel = 1,
                 lastPassiveIncomeAt = now,
-                ownedWorkGearIds = emptyList()
+                ownedWorkGearIds = emptyList(),
+                lastPhoneSyncAt = 0L,
+                virtualClockOffsetMs = 0L,
+                isLeftAlone = false,
+                leftAloneReason = "",
+                pendingAppointments = emptyList(),
+                consecutiveWorkShiftsWithoutChat = 0,
+                lastWorkShiftTitle = "",
+                pendingWorkReturnNote = ""
             )
         }
 
@@ -1069,7 +1117,15 @@ object CharacterPhoneEconomyEngine {
             userJobLevel = entity.userJobLevel.coerceIn(1, MAX_JOB_LEVEL),
             characterJobLevel = entity.characterJobLevel.coerceIn(1, MAX_JOB_LEVEL),
             lastPassiveIncomeAt = entity.lastPassiveIncomeAt.takeIf { it > 0L } ?: now,
-            ownedWorkGearIds = parseStringList(entity.workGearIdsJson)
+            ownedWorkGearIds = parseStringList(entity.workGearIdsJson),
+            lastPhoneSyncAt = entity.lastPhoneSyncAt,
+            virtualClockOffsetMs = entity.virtualClockOffsetMs,
+            isLeftAlone = entity.isLeftAlone,
+            leftAloneReason = entity.leftAloneReason,
+            pendingAppointments = PhoneAppointmentStorage.parseJson(entity.pendingAppointmentsJson),
+            consecutiveWorkShiftsWithoutChat = entity.consecutiveWorkShiftsWithoutChat.coerceAtLeast(0),
+            lastWorkShiftTitle = entity.lastWorkShiftTitle,
+            pendingWorkReturnNote = entity.pendingWorkReturnNote
         )
     }
 
@@ -1097,7 +1153,15 @@ object CharacterPhoneEconomyEngine {
             userJobLevel = state.userJobLevel.coerceIn(1, MAX_JOB_LEVEL),
             characterJobLevel = state.characterJobLevel.coerceIn(1, MAX_JOB_LEVEL),
             lastPassiveIncomeAt = state.lastPassiveIncomeAt,
-            workGearIdsJson = serializeStringList(state.ownedWorkGearIds)
+            workGearIdsJson = serializeStringList(state.ownedWorkGearIds),
+            lastPhoneSyncAt = state.lastPhoneSyncAt,
+            virtualClockOffsetMs = state.virtualClockOffsetMs,
+            isLeftAlone = state.isLeftAlone,
+            leftAloneReason = state.leftAloneReason,
+            pendingAppointmentsJson = PhoneAppointmentStorage.toJson(state.pendingAppointments),
+            consecutiveWorkShiftsWithoutChat = state.consecutiveWorkShiftsWithoutChat.coerceAtLeast(0),
+            lastWorkShiftTitle = state.lastWorkShiftTitle,
+            pendingWorkReturnNote = state.pendingWorkReturnNote
         )
     }
 

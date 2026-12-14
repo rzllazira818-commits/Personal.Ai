@@ -624,6 +624,9 @@ fun WorkMissionsAppView(
         ownedGearIds = economy.ownedWorkGearIds
     )
     val passivePerMin = CharacterPhoneEconomyEngine.computeUserPassivePerMinuteRp(character, economy)
+    val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(economy.virtualClockOffsetMs, nowMs)
+    val virtualTimeLabel = VirtualClockHelper.formatTimeHHmm(virtualNowMs)
+    val workStreak = economy.consecutiveWorkShiftsWithoutChat
 
     Column(
         modifier = Modifier
@@ -651,12 +654,37 @@ fun WorkMissionsAppView(
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = Color(0xFF34D399)
                     )
-                    Text("Selesai kerja: ${economy.userCompletedJobsCount}x shift", style = MaterialTheme.typography.labelSmall, color = Color(0xFFCBD5E1))
+                    Text(
+                        text = "Selesai kerja: ${economy.userCompletedJobsCount}x shift • Jam Virtual: $virtualTimeLabel WIB",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFCBD5E1)
+                    )
                 }
                 OutlinedButton(onClick = onOpenShop) {
                     Text("Toko & Alat", color = Color(0xFFFACC15))
                 }
             }
+        }
+
+        Surface(
+            color = if (workStreak >= 2) Color(0x33F43F5E) else Color(0x2238BDF8),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, if (workStreak >= 2) Color(0x77FB7185) else Color(0x5538BDF8)),
+            modifier = Modifier.fillMaxWidth().testTag("work_streak_warning_banner")
+        ) {
+            Text(
+                text = when {
+                    workStreak >= 2 ->
+                        "⏳ Kamu sudah bekerja ${workStreak}x berturut-turut tanpa pulang ke obrolan! ${character.name} mulai kesepian dan kesetiaannya turun perlahan. Kembali ke obrolan untuk pulang kerja!"
+                    workStreak == 1 ->
+                        "🕒 Baru 1 shift selesai (${economy.lastWorkShiftTitle.ifBlank { "kerja" }}). ${character.name} menunggumu di obrolan; jika kerja terus tanpa pulang, kesetiaan bisa turun perlahan."
+                    else ->
+                        "🕒 Setiap shift kerja memajukan Jam Virtual HP. Kerja 1x aman, tapi kerja terus-menerus tanpa pulang ke obrolan membuat ${character.name} kesepian & menurunkan kesetiaan."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (workStreak >= 2) Color(0xFFFECDD3) else Color(0xFFBAE6FD),
+                modifier = Modifier.padding(12.dp)
+            )
         }
 
         // Career Upgrade & MAX Passive Income Card
@@ -802,13 +830,23 @@ fun WorkMissionsAppView(
                             Text(mission.title, style = MaterialTheme.typography.titleSmall, color = Color.White)
                             Text(mission.description, style = MaterialTheme.typography.bodySmall, color = Color(0xFF94A3B8))
                         }
-                        Surface(color = Color(0x2E34D399), shape = RoundedCornerShape(10.dp)) {
-                            Text(
-                                text = CharacterPhoneEconomyEngine.formatRupiah(effectiveReward),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color(0xFF34D399),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Surface(color = Color(0x2E34D399), shape = RoundedCornerShape(10.dp)) {
+                                Text(
+                                    text = CharacterPhoneEconomyEngine.formatRupiah(effectiveReward),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color(0xFF34D399),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
+                            Surface(color = Color(0x2638BDF8), shape = RoundedCornerShape(8.dp)) {
+                                Text(
+                                    text = "⏱ +${mission.durationLabel}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF7DD3FC),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                     }
 

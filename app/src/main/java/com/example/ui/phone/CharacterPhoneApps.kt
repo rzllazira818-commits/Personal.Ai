@@ -28,10 +28,12 @@ import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CallMissed
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -85,6 +88,8 @@ fun PhoneAppDetailContent(
     onApplyBankLoan: (String) -> Unit,
     onPayBankLoan: (String, Boolean, Boolean) -> Unit,
     onTriggerLoyaltyAction: (PhoneLoyaltyAction) -> Unit,
+    onDeleteMessageThread: (Boolean, Int) -> Unit,
+    onRequestClearMessages: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeEconomy = economyState ?: remember(character.id) {
@@ -170,16 +175,22 @@ fun PhoneAppDetailContent(
                 PhoneAppId.MESSAGES -> MessagesAppView(
                     characterName = phoneData.characterName,
                     items = phoneData.regularMessages,
+                    pendingAppointments = activeEconomy.pendingAppointments.filter { !it.isResolved && !it.isSecretEcho },
                     selectedIndex = selectedMessageIndex,
                     isSecret = false,
-                    onSelectThread = onSelectMessageThread
+                    onSelectThread = onSelectMessageThread,
+                    onDeleteThread = { idx -> onDeleteMessageThread(false, idx) },
+                    onClearAll = { onRequestClearMessages(false) }
                 )
                 PhoneAppId.ECHO_CHAT -> MessagesAppView(
                     characterName = phoneData.characterName,
                     items = phoneData.echoSecretChats,
+                    pendingAppointments = activeEconomy.pendingAppointments.filter { !it.isResolved && it.isSecretEcho },
                     selectedIndex = selectedMessageIndex,
                     isSecret = true,
-                    onSelectThread = onSelectMessageThread
+                    onSelectThread = onSelectMessageThread,
+                    onDeleteThread = { idx -> onDeleteMessageThread(true, idx) },
+                    onClearAll = { onRequestClearMessages(true) }
                 )
                 PhoneAppId.PRIVATE_ALBUM -> PrivateAlbumAppView(
                     items = phoneData.albumItems,
@@ -217,9 +228,12 @@ fun PhoneAppDetailContent(
 private fun MessagesAppView(
     characterName: String,
     items: List<PhoneMessageItem>,
+    pendingAppointments: List<PhoneAppointmentItem>,
     selectedIndex: Int?,
     isSecret: Boolean,
-    onSelectThread: (Int) -> Unit
+    onSelectThread: (Int) -> Unit,
+    onDeleteThread: (Int) -> Unit,
+    onClearAll: () -> Unit
 ) {
     if (selectedIndex != null && selectedIndex in items.indices) {
         val thread = items[selectedIndex]
@@ -236,7 +250,7 @@ private fun MessagesAppView(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isSecret) {
@@ -251,8 +265,21 @@ private fun MessagesAppView(
                     Text(
                         text = "${thread.sender} • ${thread.time}",
                         style = MaterialTheme.typography.titleSmall,
-                        color = Color.White
+                        color = Color.White,
+                        modifier = Modifier.weight(1f)
                     )
+                    IconButton(
+                        onClick = { onDeleteThread(selectedIndex) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("phone_msg_detail_delete_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Hapus percakapan ini",
+                            tint = Color(0xFFFCA5A5)
+                        )
+                    }
                 }
             }
 
@@ -300,6 +327,37 @@ private fun MessagesAppView(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (isSecret) "Echo Chat (${items.size})" else "Pesan (${items.size})",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color(0xFFCBD5E1)
+            )
+            if (items.isNotEmpty()) {
+                TextButton(
+                    onClick = onClearAll,
+                    modifier = Modifier.testTag("phone_messages_clear_all_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = Color(0xFFFCA5A5),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Bersihkan Riwayat",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFFCA5A5)
+                    )
+                }
+            }
+        }
+
         if (isSecret) {
             Surface(
                 color = Color(0x26F472B6),
@@ -319,11 +377,69 @@ private fun MessagesAppView(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Echo Chat (Ruang Privasi): Ketuk percakapan untuk membaca detail obrolan terarsip.",
+                        text = "Echo Chat (Ruang Privasi): Ketuk percakapan untuk membaca detail atau tekan ikon sampah untuk menghapus manual.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFFBCFE8)
                     )
                 }
+            }
+        }
+
+        if (pendingAppointments.isNotEmpty()) {
+            Surface(
+                color = Color(0x26FBBF24),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Color(0x66FBBF24)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = Color(0xFFFDE047),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Janji Tersimpan (${pendingAppointments.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFFFDE047)
+                        )
+                    }
+                    pendingAppointments.forEach { appt ->
+                        val place = if (appt.venue.isNotBlank()) " • ${appt.venue}" else ""
+                        Text(
+                            text = "• ${appt.targetTimeLabel} WIB dengan ${appt.partnerName}$place",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFFEF08A),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        if (items.isEmpty()) {
+            Surface(
+                color = Color(0x88161F33),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (isSecret) {
+                        "Belum ada percakapan di Echo Chat. Tekan Sinkronkan ke HP jika ingin mengisi percakapan baru."
+                    } else {
+                        "Belum ada pesan tersimpan. Tekan Sinkronkan ke HP atau lanjutkan obrolan."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF94A3B8),
+                    modifier = Modifier.padding(16.dp)
+                )
             }
         }
 
@@ -341,9 +457,9 @@ private fun MessagesAppView(
                     .testTag("phone_msg_item_$idx")
             ) {
                 Row(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -386,6 +502,18 @@ private fun MessagesAppView(
                             color = Color(0xFFCBD5E1),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = { onDeleteThread(idx) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("phone_msg_delete_$idx")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Hapus chat ${item.sender}",
+                            tint = Color(0xFF94A3B8)
                         )
                     }
                 }

@@ -13,6 +13,8 @@ import com.example.data.preferences.ReplyStyle
 import com.example.data.preferences.SessionEnergyCooldownException
 import com.example.data.repository.MissingAiAccessKeyException
 import com.example.data.repository.PersonaRepository
+import com.example.ui.phone.CharacterPhoneEconomyState
+import com.example.ui.phone.VirtualClockHelper
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class MediaRequestType {
@@ -59,7 +62,10 @@ data class ChatUiState(
     val showAiKeyGuideDialog: Boolean = false,
     val showPhoneUnlockDialog: Boolean = false,
     val pendingMediaRequest: MediaRequestType? = null,
-    val mediaHintInput: String = ""
+    val mediaHintInput: String = "",
+    val virtualClockLabel: String = "",
+    val isLeftAlone: Boolean = false,
+    val pendingWorkShiftsCount: Int = 0
 )
 
 sealed interface ChatEvent {
@@ -96,6 +102,7 @@ class ChatViewModel(
     private val consecutiveAutoFollowUpsFlow = MutableStateFlow(0)
     private val showEnergyCooldownModalFlow = MutableStateFlow(false)
     private val cooldownRemainingMillisFlow = MutableStateFlow(0L)
+    private val nowTickerFlow = MutableStateFlow(System.currentTimeMillis())
 
     private val _events = MutableSharedFlow<ChatEvent>()
     val events = _events.asSharedFlow()
@@ -121,13 +128,21 @@ class ChatViewModel(
         DialogBundle(aiGuide, phoneUnlock, mediaReq, mediaHint, cooldownPair.first, cooldownPair.second)
     }
 
+    private val phoneClockFlow = combine(
+        repository.observeCharacterPhoneEconomy(characterId),
+        nowTickerFlow
+    ) { economy, nowMs ->
+        economy to nowMs
+    }
+
     private val chatDataFlow = combine(
         repository.observeCharacter(characterId),
         repository.observeMessages(characterId),
         repository.observeGachaCards(characterId),
-        repository.settingsFlow
-    ) { character, messages, cards, settings ->
-        ChatDataBundle(character, messages, cards, settings)
+        repository.settingsFlow,
+        phoneClockFlow
+    ) { character, messages, cards, settings, (economy, nowMs) ->
+        ChatDataBundle(character, messages, cards, settings, economy, nowMs)
     }
 
     private val inputStateFlow = combine(
@@ -145,6 +160,10 @@ class ChatViewModel(
         modalStateFlow,
         dialogStateFlow
     ) { bundle, inputBundle, modals, dialogs ->
+        val virtualNowMs = VirtualClockHelper.computeVirtualNowMs(
+            virtualClockOffsetMs = bundle.economy?.virtualClockOffsetMs ?: 0L,
+            realNowMs = bundle.nowMs
+        )
         ChatUiState(
             character = bundle.character,
             messages = bundle.messages,
@@ -173,7 +192,10 @@ class ChatViewModel(
             showAiKeyGuideDialog = dialogs.showAiKeyGuide,
             showPhoneUnlockDialog = dialogs.showPhoneUnlock,
             pendingMediaRequest = dialogs.pendingMediaRequest,
-            mediaHintInput = dialogs.mediaHint
+            mediaHintInput = dialogs.mediaHint,
+            virtualClockLabel = "${VirtualClockHelper.formatTimeHHmm(virtualNowMs)} WIB",
+            isLeftAlone = bundle.economy?.isLeftAlone == true,
+            pendingWorkShiftsCount = bundle.economy?.consecutiveWorkShiftsWithoutChat ?: 0
         )
     }.stateIn(
         scope = viewModelScope,
@@ -185,6 +207,10 @@ class ChatViewModel(
         viewModelScope.launch {
             repository.syncOwnerByAccountIdIfMatched()
             repository.ensureDefaultMemoryProfiles(characterId)
+            while (isActive) {
+                delay(15_000L)
+                nowTickerFlow.value = System.currentTimeMillis()
+            }
         }
 
         // Proactive auto follow-up after 30s of idle time (capped at max 2 consecutive messages)
@@ -262,7 +288,9 @@ class ChatViewModel(
         val character: CharacterEntity?,
         val messages: List<ChatMessageEntity>,
         val cards: List<GachaCardEntity>,
-        val settings: AppSettings
+        val settings: AppSettings,
+        val economy: CharacterPhoneEconomyState? = null,
+        val nowMs: Long = System.currentTimeMillis()
     )
 
     private data class InputBundle(
@@ -631,6 +659,42 @@ class ChatViewModel(
                         }
                         else -> {
                             errorMessageFlow.value = err.message ?: "Gagal melanjutkan narasi karakter."
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    fun returnFromWorkAndGreet() {
+        if (isTypingFlow.value) return
+        consecutiveAutoFollowUpsFlow.value = 0
+        errorMessageFlow.value = null
+        isTypingFlow.value = true
+        generatingMediaLabelFlow.value = null
+
+        viewModelScope.launch {
+            val result = repository.returnFromWorkAndContinueReply(characterId)
+            isTypingFlow.value = false
+            result.fold(
+                onSuccess = { outcome ->
+                    if (outcome.leveledUpTo != null) {
+                        _events.emit(
+                            ChatEvent.ShowSnackbar(
+                                "Tingkat Kedekatan naik ke Level ${outcome.leveledUpTo}! +${outcome.ticketsEarned} Tiket Gacha"
+                            )
+                        )
+                    }
+                    emitAutoVoiceForLatestReply()
+                },
+                onFailure = { err ->
+                    when (err) {
+                        is SessionEnergyCooldownException -> {
+                            cooldownRemainingMillisFlow.value = err.remainingMillis
+                            showEnergyCooldownModalFlow.value = true
+                        }
+                        else -> {
+                            errorMessageFlow.value = err.message ?: "Gagal menyambut kepulangan kerja."
                         }
                     }
                 }
