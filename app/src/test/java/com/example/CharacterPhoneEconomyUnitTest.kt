@@ -197,4 +197,34 @@ class CharacterPhoneEconomyUnitTest {
         assertTrue(summary.contains("Tas Kurir Anti-Air"))
         assertTrue(summary.contains("mahar"))
     }
+
+    @Test
+    fun `phone loyalty actions lower loyalty below 50 percent and generate reaction`() {
+        val ch = makeChar("c_loy", "Sienna", "Hangat dan penyayang", VoicePreset.MANJA_LEMBUT)
+        val profile = CharacterPhoneEconomyEngine.deriveProfile(ch)
+
+        val before = com.example.ui.phone.CharacterPhoneGenerator.computeLoyaltyProfile(
+            character = ch,
+            messages = emptyList(),
+            economyLoyaltyDelta = 0
+        )
+        assertTrue(before.percent >= 50)
+
+        val droppedDelta = (com.example.ui.phone.PhoneLoyaltyAction.BREAK_PROMISE.delta * 2)
+            .coerceIn(CharacterPhoneEconomyEngine.MIN_LOYALTY_MODIFIER, CharacterPhoneEconomyEngine.MAX_LOYALTY_MODIFIER)
+        val after = com.example.ui.phone.CharacterPhoneGenerator.computeLoyaltyProfile(
+            character = ch,
+            messages = emptyList(),
+            economyLoyaltyDelta = droppedDelta
+        )
+        assertTrue(after.percent < 50)
+        assertTrue(after.allowCheatingScenario)
+
+        val reaction = CharacterPhoneEconomyEngine.evaluatePhoneLoyaltyAction(
+            character = ch,
+            profile = profile,
+            action = com.example.ui.phone.PhoneLoyaltyAction.SNOOP_CONFRONT
+        )
+        assertTrue(reaction.contains("Sienna"))
+    }
 }

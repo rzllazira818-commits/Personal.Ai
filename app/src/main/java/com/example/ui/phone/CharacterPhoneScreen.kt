@@ -356,6 +356,7 @@ fun CharacterPhoneScreen(
                         onSharedTransfer = viewModel::executeSharedTransfer,
                         onApplyBankLoan = viewModel::applyForBankLoan,
                         onPayBankLoan = viewModel::payBankLoan,
+                        onTriggerLoyaltyAction = viewModel::triggerLoyaltyAction,
                         modifier = Modifier
                             .widthIn(max = 640.dp)
                             .weight(1f)
@@ -661,8 +662,10 @@ private fun PhoneHomePageOne(
                     )
                 }
                 Surface(
+                    onClick = { onOpenApp(PhoneAppId.SCREEN_ACTIVITY) },
                     shape = RoundedCornerShape(10.dp),
-                    color = if (phoneData.loyaltyPercent >= 55) Color(0x2B34D399) else Color(0x2BF472B6)
+                    color = if (phoneData.loyaltyPercent >= 55) Color(0x2B34D399) else Color(0x2BF472B6),
+                    modifier = Modifier.testTag("phone_loyalty_badge_page1")
                 ) {
                     Text(
                         text = "${phoneData.loyaltyPercent}%",
@@ -819,19 +822,21 @@ private fun PhoneHomePageThree(
                 }
 
                 Surface(
+                    onClick = { onOpenApp(PhoneAppId.SCREEN_ACTIVITY) },
                     shape = RoundedCornerShape(14.dp),
                     color = if (phoneData.loyaltyPercent >= 55) Color(0x2B34D399) else Color(0x2BF472B6),
                     border = BorderStroke(
                         1.dp,
                         if (phoneData.loyaltyPercent >= 55) Color(0x7734D399) else Color(0x77F472B6)
-                    )
+                    ),
+                    modifier = Modifier.testTag("phone_loyalty_badge_page3")
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.End
                     ) {
                         Text(
-                            text = "Kesetiaan",
+                            text = "Kesetiaan • Atur",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFFCBD5E1)
                         )

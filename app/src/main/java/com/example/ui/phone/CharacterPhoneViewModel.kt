@@ -215,6 +215,12 @@ class CharacterPhoneViewModel(
         }
     }
 
+    fun triggerLoyaltyAction(action: PhoneLoyaltyAction) {
+        runEconomyAction {
+            repository.triggerPhoneLoyaltyAction(characterId, action)
+        }
+    }
+
     private fun runEconomyAction(block: suspend () -> Result<String>) {
         viewModelScope.launch {
             val result = block()

@@ -48,6 +48,7 @@ import com.example.ui.phone.CharacterPhoneGenerator
 import com.example.ui.phone.EconomyTransactionItem
 import com.example.ui.phone.InventoryGiftItem
 import com.example.ui.phone.JointTransferAction
+import com.example.ui.phone.PhoneLoyaltyAction
 import com.example.ui.phone.ShopItemCategory
 import java.io.File
 import java.util.Locale
@@ -2489,7 +2490,7 @@ class PersonaRepository(
                 characterWalletRp = if (sponsorFromUser) state.characterWalletRp else state.characterWalletRp - costRp,
                 characterJobLevel = nextLevel,
                 lastPassiveIncomeAt = if (isMaxNow) now else state.lastPassiveIncomeAt,
-                loyaltyModifier = (state.loyaltyModifier + loyaltyBonus).coerceIn(-35, 35),
+                loyaltyModifier = (state.loyaltyModifier + loyaltyBonus).coerceIn(CharacterPhoneEconomyEngine.MIN_LOYALTY_MODIFIER, CharacterPhoneEconomyEngine.MAX_LOYALTY_MODIFIER),
                 ledger = prependLedger(
                     current = state.ledger,
                     title = "Upgrade Karier ${character.name} ke Lv.$nextLevel",
@@ -2634,7 +2635,7 @@ class PersonaRepository(
                 } else inv
             }
 
-            val newModifier = (state.loyaltyModifier + evaluation.loyaltyDelta).coerceIn(-35, 35)
+            val newModifier = (state.loyaltyModifier + evaluation.loyaltyDelta).coerceIn(CharacterPhoneEconomyEngine.MIN_LOYALTY_MODIFIER, CharacterPhoneEconomyEngine.MAX_LOYALTY_MODIFIER)
             val deltaLabel = if (evaluation.loyaltyDelta >= 0) "+${evaluation.loyaltyDelta}%" else "${evaluation.loyaltyDelta}%"
             val summaryMsg = "${evaluation.reactionMessage} (Kesetiaan $deltaLabel)"
 
@@ -2691,7 +2692,7 @@ class PersonaRepository(
                     characterWalletRp = state.characterWalletRp + dowryRp,
                     isMarried = true,
                     dowryCompleted = true,
-                    loyaltyModifier = (state.loyaltyModifier + 8).coerceIn(-35, 35),
+                    loyaltyModifier = (state.loyaltyModifier + 8).coerceIn(CharacterPhoneEconomyEngine.MIN_LOYALTY_MODIFIER, CharacterPhoneEconomyEngine.MAX_LOYALTY_MODIFIER),
                     ledger = prependLedger(
                         current = state.ledger,
                         title = "Mahar Pernikahan ke ${character.name}",
@@ -2714,7 +2715,7 @@ class PersonaRepository(
                     characterWalletRp = charNewWallet,
                     isMarried = true,
                     dowryCompleted = true,
-                    loyaltyModifier = (state.loyaltyModifier + 8).coerceIn(-35, 35),
+                    loyaltyModifier = (state.loyaltyModifier + 8).coerceIn(CharacterPhoneEconomyEngine.MIN_LOYALTY_MODIFIER, CharacterPhoneEconomyEngine.MAX_LOYALTY_MODIFIER),
                     ledger = prependLedger(
                         current = state.ledger,
                         title = "Mahar Pernikahan dari ${character.name}",
@@ -2802,7 +2803,7 @@ class PersonaRepository(
                     val updated = state.copy(
                         userWalletRp = state.userWalletRp - amountRp,
                         jointWalletRp = state.jointWalletRp + amountRp,
-                        loyaltyModifier = (state.loyaltyModifier + 1).coerceIn(-35, 35),
+                        loyaltyModifier = (state.loyaltyModifier + 1).coerceIn(CharacterPhoneEconomyEngine.MIN_LOYALTY_MODIFIER, CharacterPhoneEconomyEngine.MAX_LOYALTY_MODIFIER),
                         ledger = prependLedger(state.ledger, "Setor ke Dompet Gabungan", amountRp, "Dompet Gabungan", true),
                         lastReactionMessage = msg
                     )
@@ -2836,7 +2837,7 @@ class PersonaRepository(
                     val updated = state.copy(
                         userWalletRp = state.userWalletRp - amountRp,
                         characterWalletRp = state.characterWalletRp + amountRp,
-                        loyaltyModifier = (state.loyaltyModifier + 2).coerceIn(-35, 35),
+                        loyaltyModifier = (state.loyaltyModifier + 2).coerceIn(CharacterPhoneEconomyEngine.MIN_LOYALTY_MODIFIER, CharacterPhoneEconomyEngine.MAX_LOYALTY_MODIFIER),
                         ledger = prependLedger(state.ledger, "Transfer ke ${character.name}", amountRp, "Pasangan", false),
                         lastReactionMessage = msg
                     )
@@ -2977,13 +2978,55 @@ class PersonaRepository(
                 userWalletRp = if (useJointWallet) state.userWalletRp else state.userWalletRp - amountDue,
                 jointWalletRp = if (useJointWallet) state.jointWalletRp - amountDue else state.jointWalletRp,
                 loans = updatedLoans,
-                loyaltyModifier = (state.loyaltyModifier + loyaltyGain).coerceIn(-35, 35),
+                loyaltyModifier = (state.loyaltyModifier + loyaltyGain).coerceIn(CharacterPhoneEconomyEngine.MIN_LOYALTY_MODIFIER, CharacterPhoneEconomyEngine.MAX_LOYALTY_MODIFIER),
                 ledger = prependLedger(
                     current = state.ledger,
                     title = if (remaining == 0L) "Pelunasan ${loan.title}" else "Cicilan ${loan.title}",
                     amountRp = amountDue,
                     actorLabel = if (useJointWallet) "Dompet Gabungan" else "Dompet Kamu",
                     isPositive = false
+                ),
+                lastReactionMessage = msg
+            )
+            saveEconomyStateAndSummary(character, updated)
+            msg
+        }
+    }
+
+    suspend fun triggerPhoneLoyaltyAction(
+        characterId: String,
+        action: PhoneLoyaltyAction
+    ): Result<String> = phoneEconomyMutex.withLock {
+        runCatching {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            val messages = chatMessageDao.getMessagesForCharacterOnce(characterId)
+            val newModifier = (state.loyaltyModifier + action.delta).coerceIn(
+                CharacterPhoneEconomyEngine.MIN_LOYALTY_MODIFIER,
+                CharacterPhoneEconomyEngine.MAX_LOYALTY_MODIFIER
+            )
+            val newProfile = CharacterPhoneGenerator.computeLoyaltyProfile(
+                character = character,
+                messages = messages,
+                economyLoyaltyDelta = newModifier
+            )
+            val reaction = CharacterPhoneEconomyEngine.evaluatePhoneLoyaltyAction(
+                character = character,
+                profile = state.profile,
+                action = action
+            )
+            val msg = if (newProfile.isAbsolutelyLoyal) {
+                "$reaction (Kesetiaan ${newProfile.percent}% — karakter ini Setia Mutlak di prompt-nya)"
+            } else {
+                "$reaction (Kesetiaan ${action.deltaLabel} -> ${newProfile.percent}%)"
+            }
+            val updated = state.copy(
+                loyaltyModifier = newModifier,
+                ledger = prependLedger(
+                    current = state.ledger,
+                    title = "${action.label} (${action.deltaLabel})",
+                    amountRp = 0L,
+                    actorLabel = "Kesetiaan ${newProfile.percent}%",
+                    isPositive = action.delta >= 0
                 ),
                 lastReactionMessage = msg
             )

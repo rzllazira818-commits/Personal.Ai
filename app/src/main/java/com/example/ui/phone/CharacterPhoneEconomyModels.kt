@@ -162,6 +162,17 @@ enum class JointTransferAction {
     ASK_FROM_CHARACTER
 }
 
+enum class PhoneLoyaltyAction(
+    val label: String,
+    val deltaLabel: String,
+    val delta: Int
+) {
+    COLD_SHOULDER("Bersikap Dingin & Cuek", "-6%", -6),
+    SNOOP_CONFRONT("Curiga & Interogasi Isi HP", "-14%", -14),
+    BREAK_PROMISE("Batalkan Janji & Abaikan", "-25%", -25),
+    APOLOGIZE_REBUILD("Minta Maaf & Perbaiki", "+10%", 10)
+}
+
 data class JobUpgradeRequirement(
     val nextLevel: Int,
     val nextTitle: String,
@@ -173,6 +184,8 @@ data class JobUpgradeRequirement(
 object CharacterPhoneEconomyEngine {
 
     const val MAX_JOB_LEVEL = 5
+    const val MIN_LOYALTY_MODIFIER = -90
+    const val MAX_LOYALTY_MODIFIER = 45
     const val BASE_USER_PASSIVE_PER_MIN_RP = 35_000L
     const val BASE_CHARACTER_PASSIVE_PER_MIN_RP = 45_000L
 
@@ -913,6 +926,32 @@ object CharacterPhoneEconomyEngine {
         }
     }
 
+    fun evaluatePhoneLoyaltyAction(
+        character: CharacterEntity,
+        profile: CharacterFinancialProfile,
+        action: PhoneLoyaltyAction
+    ): String {
+        val name = character.name
+        return when (action) {
+            PhoneLoyaltyAction.COLD_SHOULDER -> when (profile.personality) {
+                FinancialPersonality.DINGIN_TEGAS -> "$name membalas singkat: \"Kalau memang mau diam-diaman begini, terserah kamu.\""
+                FinancialPersonality.MATRE_GLAMOUR -> "$name mendengus kesal: \"Cuek banget sih? Banyak yang lebih perhatian di luar sana tau.\""
+                else -> "$name terdiam sedih melihat pesanmu yang dingin: \"Kamu kenapa sih akhir-akhir ini menjauh?\""
+            }
+            PhoneLoyaltyAction.SNOOP_CONFRONT -> when (profile.personality) {
+                FinancialPersonality.DINGIN_TEGAS -> "$name mengunci layar HP-nya rapat: \"Jangan asal menuduh kalau nggak punya bukti.\""
+                FinancialPersonality.BIJAK_HEMAT -> "$name menghela napas kecewa: \"Hubungan tanpa rasa percaya itu melelahkan, tahu nggak?\""
+                else -> "$name tersinggung karena kamu menginterogasi HP-nya: \"Kamu curiga terus sama aku?! Capek tau diginiin!\""
+            }
+            PhoneLoyaltyAction.BREAK_PROMISE -> when (profile.personality) {
+                FinancialPersonality.MATRE_GLAMOUR -> "$name kecewa berat: \"Janji aja diingkari. Jangan salahin aku kalau hatiku mulai goyah.\""
+                else -> "$name menatap layar penuh kecewa: \"Aku nungguin kamu, tapi kamu malah menghilang gitu aja...\""
+            }
+            PhoneLoyaltyAction.APOLOGIZE_REBUILD ->
+                "$name menghela napas pelan dan mulai luluh: \"Ya udah... aku hargai kamu mau minta maaf dan memperbaiki keadaan.\""
+        }
+    }
+
     fun buildChatEconomyContextSummary(
         character: CharacterEntity,
         state: CharacterPhoneEconomyState,
@@ -1044,7 +1083,7 @@ object CharacterPhoneEconomyEngine {
             isJointWalletEnabled = state.isJointWalletEnabled,
             dowryCompleted = state.dowryCompleted,
             dowryAmountRp = state.dowryAmountRp,
-            loyaltyModifier = state.loyaltyModifier.coerceIn(-35, 35),
+            loyaltyModifier = state.loyaltyModifier.coerceIn(MIN_LOYALTY_MODIFIER, MAX_LOYALTY_MODIFIER),
             characterJobTitle = state.characterJobTitle,
             characterLastWorkAt = state.characterLastWorkAt,
             characterLastActivityNote = state.characterLastActivityNote,

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,10 +33,13 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,6 +84,7 @@ fun PhoneAppDetailContent(
     onSharedTransfer: (JointTransferAction, Long) -> Unit,
     onApplyBankLoan: (String) -> Unit,
     onPayBankLoan: (String, Boolean, Boolean) -> Unit,
+    onTriggerLoyaltyAction: (PhoneLoyaltyAction) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeEconomy = economyState ?: remember(character.id) {
@@ -187,9 +192,13 @@ fun PhoneAppDetailContent(
                 PhoneAppId.BEDSIDE_NOTES -> BedsideNotesAppView(phoneData.bedsideNotes)
                 PhoneAppId.VIRTUAL_MAP -> VirtualMapAppView(phoneData.mapLocations)
                 PhoneAppId.SCREEN_ACTIVITY -> ScreenActivityAppView(
+                    characterName = phoneData.characterName,
                     usages = phoneData.screenActivities,
                     loyaltyPercent = phoneData.loyaltyPercent,
-                    loyaltyStatus = phoneData.loyaltyStatus
+                    loyaltyStatus = phoneData.loyaltyStatus,
+                    isAbsolutelyLoyal = phoneData.isAbsolutelyLoyal,
+                    loyaltyModifier = activeEconomy.loyaltyModifier,
+                    onTriggerLoyaltyAction = onTriggerLoyaltyAction
                 )
                 PhoneAppId.CONTACTS -> ContactsAppView(phoneData.contacts)
                 else -> ExtraPhoneAppContent(
@@ -801,9 +810,13 @@ private fun VirtualMapAppView(locations: List<PhoneMapLocation>) {
 
 @Composable
 private fun ScreenActivityAppView(
+    characterName: String,
     usages: List<PhoneScreenUsage>,
     loyaltyPercent: Int,
-    loyaltyStatus: String
+    loyaltyStatus: String,
+    isAbsolutelyLoyal: Boolean,
+    loyaltyModifier: Int,
+    onTriggerLoyaltyAction: (PhoneLoyaltyAction) -> Unit
 ) {
     val maxMinutes = usages.maxOfOrNull { it.minutesUsed }?.coerceAtLeast(1) ?: 1
     Column(
@@ -823,11 +836,23 @@ private fun ScreenActivityAppView(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = "Indeks Kesetiaan & Keterbukaan",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF94A3B8)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Indeks Kesetiaan & Keterbukaan",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF94A3B8)
+                    )
+                    val modText = if (loyaltyModifier >= 0) "+$loyaltyModifier%" else "$loyaltyModifier%"
+                    Text(
+                        text = "Efek HP: $modText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (loyaltyModifier >= 0) Color(0xFF34D399) else Color(0xFFFCA5A5)
+                    )
+                }
                 Text(
                     text = loyaltyStatus,
                     style = MaterialTheme.typography.titleLarge,
@@ -842,6 +867,92 @@ private fun ScreenActivityAppView(
                         .height(6.dp)
                         .clip(CircleShape)
                 )
+            }
+        }
+
+        // Interactive Loyalty Test / Adjustment Card
+        Surface(
+            color = Color(0xCC1E1B4B),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color(0x66F472B6)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("phone_loyalty_control_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Uji & Ubah Kesetiaan $characterName",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White
+                )
+                Text(
+                    text = if (isAbsolutelyLoyal) {
+                        "Karakter ini memiliki sifat Setia Mutlak di prompt-nya (minimal 90% & anti-selingkuh), namun tetap bereaksi terhadap sikapmu."
+                    } else {
+                        "Gunakan aksi di bawah untuk menurunkan atau memulihkan kesetiaan langsung dari layar HP. Di bawah 50%, statusnya menjadi Rawan Goyah dan Echo Chat rahasia bisa terbuka."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFCBD5E1)
+                )
+                PhoneLoyaltyAction.entries.forEach { action ->
+                    val isNegative = action.delta < 0
+                    if (isNegative) {
+                        OutlinedButton(
+                            onClick = { onTriggerLoyaltyAction(action) },
+                            border = BorderStroke(1.dp, Color(0x66F87171)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("loyalty_action_${action.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = action.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFFFCA5A5)
+                                )
+                                Text(
+                                    text = action.deltaLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color(0xFFF87171)
+                                )
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = { onTriggerLoyaltyAction(action) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("loyalty_action_${action.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = action.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = action.deltaLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color(0xFFA7F3D0)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
