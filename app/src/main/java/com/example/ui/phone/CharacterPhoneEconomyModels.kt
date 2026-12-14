@@ -7,7 +7,6 @@ import com.example.data.local.VoicePreset
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.roundToLong
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -46,12 +45,18 @@ data class WorkMissionSpec(
     val correctOptionIndex: Int
 )
 
+enum class ShopItemCategory {
+    GIFT,
+    WORK_GEAR
+}
+
 enum class ShopItemTier {
     MURAH_SIMPEL,
     ROMANTIS_HANGAT,
     ESTETIK_KOLEKSI,
     MEWAH_PREMIUM,
-    MISTERI_PRELOVED
+    MISTERI_PRELOVED,
+    ALAT_KERJA
 }
 
 data class PhoneShopItem(
@@ -61,7 +66,11 @@ data class PhoneShopItem(
     val sellerType: String, // "Second-hand" or "Toko Online"
     val priceRp: Long,
     val tier: ShopItemTier,
-    val description: String
+    val description: String,
+    val itemCategory: ShopItemCategory = ShopItemCategory.GIFT,
+    val workIncomeBonusPercent: Int = 0,
+    val cooldownReductionPercent: Int = 0,
+    val passiveBonusPerMinRp: Long = 0L
 )
 
 data class InventoryGiftItem(
@@ -133,7 +142,11 @@ data class CharacterPhoneEconomyState(
     val inventory: List<InventoryGiftItem>,
     val loans: List<BankLoanRecord>,
     val ledger: List<EconomyTransactionItem>,
-    val lastReactionMessage: String
+    val lastReactionMessage: String,
+    val userJobLevel: Int = 1,
+    val characterJobLevel: Int = 1,
+    val lastPassiveIncomeAt: Long = System.currentTimeMillis(),
+    val ownedWorkGearIds: List<String> = emptyList()
 )
 
 data class GiftEvaluationResult(
@@ -149,7 +162,19 @@ enum class JointTransferAction {
     ASK_FROM_CHARACTER
 }
 
+data class JobUpgradeRequirement(
+    val nextLevel: Int,
+    val nextTitle: String,
+    val costRp: Long,
+    val minShiftsRequired: Int,
+    val incomeMultiplier: Double
+)
+
 object CharacterPhoneEconomyEngine {
+
+    const val MAX_JOB_LEVEL = 5
+    const val BASE_USER_PASSIVE_PER_MIN_RP = 35_000L
+    const val BASE_CHARACTER_PASSIVE_PER_MIN_RP = 45_000L
 
     private val rupiahLocale = Locale("id", "ID")
 
@@ -158,6 +183,155 @@ object CharacterPhoneEconomyEngine {
         val absVal = abs(amount)
         val formatted = fmt.format(absVal).replace(',', '.')
         return if (amount < 0) "-Rp $formatted" else "Rp $formatted"
+    }
+
+    fun userJobTitleForLevel(level: Int): String = when (level.coerceIn(1, MAX_JOB_LEVEL)) {
+        1 -> "Pekerja Lepas Pemula"
+        2 -> "Staf Operasional Terampil"
+        3 -> "Spesialis Proyek Senior"
+        4 -> "Manajer Operasional"
+        else -> "Bos & Investor Pasif (MAX)"
+    }
+
+    fun jobIncomeMultiplierForLevel(level: Int): Double = when (level.coerceIn(1, MAX_JOB_LEVEL)) {
+        1 -> 1.0
+        2 -> 1.35
+        3 -> 1.75
+        4 -> 2.3
+        else -> 3.0
+    }
+
+    fun nextUserJobUpgrade(currentLevel: Int): JobUpgradeRequirement? {
+        return when (currentLevel) {
+            1 -> JobUpgradeRequirement(2, userJobTitleForLevel(2), 140_000L, 1, 1.35)
+            2 -> JobUpgradeRequirement(3, userJobTitleForLevel(3), 360_000L, 3, 1.75)
+            3 -> JobUpgradeRequirement(4, userJobTitleForLevel(4), 780_000L, 5, 2.3)
+            4 -> JobUpgradeRequirement(5, userJobTitleForLevel(5), 1_650_000L, 7, 3.0)
+            else -> null
+        }
+    }
+
+    fun nextCharacterJobUpgradeCost(currentLevel: Int): Long? = when (currentLevel) {
+        1 -> 220_000L
+        2 -> 480_000L
+        3 -> 950_000L
+        4 -> 1_850_000L
+        else -> null
+    }
+
+    fun computeUserGearBonuses(
+        character: CharacterEntity,
+        ownedGearIds: List<String>
+    ): Triple<Int, Int, Long> {
+        if (ownedGearIds.isEmpty()) return Triple(0, 0, 0L)
+        val owned = ownedGearIds.toSet()
+        val catalog = getShopCatalogForCharacter(character)
+            .filter { it.itemCategory == ShopItemCategory.WORK_GEAR && it.id in owned }
+        val incomeBonusPct = catalog.sumOf { it.workIncomeBonusPercent }
+        val cooldownCutPct = catalog.sumOf { it.cooldownReductionPercent }.coerceAtMost(60)
+        val passiveBonusPerMin = catalog.sumOf { it.passiveBonusPerMinRp }
+        return Triple(incomeBonusPct, cooldownCutPct, passiveBonusPerMin)
+    }
+
+    fun computeEffectiveMissionRewardRp(
+        character: CharacterEntity,
+        mission: WorkMissionSpec,
+        state: CharacterPhoneEconomyState
+    ): Long {
+        val levelMult = jobIncomeMultiplierForLevel(state.userJobLevel)
+        val (gearBonusPct, _, _) = computeUserGearBonuses(character, state.ownedWorkGearIds)
+        val totalMult = levelMult * (1.0 + gearBonusPct / 100.0)
+        val raw = (mission.rewardRp * totalMult).toLong()
+        return ((raw + 500L) / 1000L) * 1000L
+    }
+
+    fun computeEffectiveMissionCooldownMs(
+        character: CharacterEntity,
+        mission: WorkMissionSpec,
+        state: CharacterPhoneEconomyState
+    ): Long {
+        val (_, cooldownCutPct, _) = computeUserGearBonuses(character, state.ownedWorkGearIds)
+        return (mission.cooldownMs * (100 - cooldownCutPct) / 100L).coerceAtLeast(25_000L)
+    }
+
+    fun computeCharacterShiftIncomeRp(state: CharacterPhoneEconomyState): Long {
+        val mult = jobIncomeMultiplierForLevel(state.characterJobLevel)
+        val raw = (state.profile.shiftIncomeRp * mult).toLong()
+        return ((raw + 500L) / 1000L) * 1000L
+    }
+
+    fun computeUserPassivePerMinuteRp(
+        character: CharacterEntity,
+        state: CharacterPhoneEconomyState
+    ): Long {
+        if (state.userJobLevel < MAX_JOB_LEVEL) return 0L
+        val (_, _, gearPassive) = computeUserGearBonuses(character, state.ownedWorkGearIds)
+        return BASE_USER_PASSIVE_PER_MIN_RP + gearPassive
+    }
+
+    fun computeCharacterPassivePerMinuteRp(state: CharacterPhoneEconomyState): Long {
+        if (state.characterJobLevel < MAX_JOB_LEVEL) return 0L
+        return BASE_CHARACTER_PASSIVE_PER_MIN_RP
+    }
+
+    fun settlePassiveIncome(
+        character: CharacterEntity,
+        state: CharacterPhoneEconomyState,
+        nowMs: Long = System.currentTimeMillis()
+    ): Pair<CharacterPhoneEconomyState, Boolean> {
+        val userRatePerMin = computeUserPassivePerMinuteRp(character, state)
+        val charRatePerMin = computeCharacterPassivePerMinuteRp(state)
+        if (userRatePerMin <= 0L && charRatePerMin <= 0L) {
+            return if (state.lastPassiveIncomeAt == 0L) {
+                state.copy(lastPassiveIncomeAt = nowMs) to false
+            } else {
+                state to false
+            }
+        }
+
+        val lastAt = state.lastPassiveIncomeAt.takeIf { it > 0L } ?: nowMs
+        val elapsedMs = (nowMs - lastAt).coerceAtLeast(0L)
+        // Accrue every 15 seconds (0.25 minute), capped at 12 hours per offline burst
+        val cappedElapsedMs = elapsedMs.coerceAtMost(12L * 60L * 60L * 1000L)
+        val ticks = cappedElapsedMs / 15_000L
+        if (ticks <= 0L) return state to false
+
+        val userEarned = (userRatePerMin * ticks) / 4L
+        val charEarned = (charRatePerMin * ticks) / 4L
+        val newLastAt = lastAt + (ticks * 15_000L)
+
+        var newLedger = state.ledger
+        if (userEarned > 0L) {
+            newLedger = listOf(
+                EconomyTransactionItem(
+                    id = "passive_user_$newLastAt",
+                    title = "Hasil Pasif Otomatis (Karier MAX)",
+                    amountText = "+${formatRupiah(userEarned)}",
+                    actorLabel = "Dompet Kamu",
+                    isPositive = true,
+                    timestamp = nowMs
+                )
+            ) + newLedger
+        }
+        if (charEarned > 0L) {
+            newLedger = listOf(
+                EconomyTransactionItem(
+                    id = "passive_char_$newLastAt",
+                    title = "Hasil Pasif ${character.name} (Karier MAX)",
+                    amountText = "+${formatRupiah(charEarned)}",
+                    actorLabel = "Dompet ${character.name}",
+                    isPositive = true,
+                    timestamp = nowMs
+                )
+            ) + newLedger
+        }
+
+        return state.copy(
+            userWalletRp = state.userWalletRp + userEarned,
+            characterWalletRp = state.characterWalletRp + charEarned,
+            lastPassiveIncomeAt = if (elapsedMs > cappedElapsedMs) nowMs else newLastAt,
+            ledger = newLedger.take(25)
+        ) to (userEarned > 0L || charEarned > 0L)
     }
 
     fun deriveProfile(character: CharacterEntity): CharacterFinancialProfile {
@@ -252,7 +426,7 @@ object CharacterPhoneEconomyEngine {
         }
 
         val (minJointLoyalty, jointWilling) = when (personality) {
-            FinancialPersonality.MATRE_GLAMOUR -> 75 to false // Refuses unless high loyalty / special trust
+            FinancialPersonality.MATRE_GLAMOUR -> 75 to false
             FinancialPersonality.DINGIN_TEGAS -> 68 to true
             FinancialPersonality.BIJAK_HEMAT -> 55 to true
             FinancialPersonality.CERIA_BOROS -> 45 to true
@@ -292,7 +466,7 @@ object CharacterPhoneEconomyEngine {
                 title = "Kurir Antar Paket Harian",
                 description = "Antar paket tepat waktu. Verifikasi kode serah terima untuk menerima upah.",
                 rewardRp = 28_000L,
-                cooldownMs = 120_000L, // 2 menit
+                cooldownMs = 120_000L,
                 minJobsRequired = 0,
                 challengeQuestion = "Pilih kode resi paket prioritas yang valid untuk rute #VLT-$codeSuffix:",
                 challengeOptions = listOf("VLT-$codeSuffix", "ERR-000", "XXX-999"),
@@ -303,7 +477,7 @@ object CharacterPhoneEconomyEngine {
                 title = "Admin CS Toko Online",
                 description = "Balas komplain pelanggan dengan ramah agar toko mendapat rating bintang 5.",
                 rewardRp = 52_000L,
-                cooldownMs = 240_000L, // 4 menit
+                cooldownMs = 240_000L,
                 minJobsRequired = 0,
                 challengeQuestion = "Pembeli bertanya paket belum sampai. Balasan paling profesional adalah:",
                 challengeOptions = listOf(
@@ -318,7 +492,7 @@ object CharacterPhoneEconomyEngine {
                 title = "Proyek Desain & Edit Konten",
                 description = "Kerjakan revisi desain klien sesuai brief. Butuh ketelitian tinggi.",
                 rewardRp = 95_000L,
-                cooldownMs = 420_000L, // 7 menit
+                cooldownMs = 420_000L,
                 minJobsRequired = 1,
                 challengeQuestion = "Klien minta warna dominan hangat & elegan untuk poster makan malam. Pilih palet:",
                 challengeOptions = listOf(
@@ -333,7 +507,7 @@ object CharacterPhoneEconomyEngine {
                 title = "Lembur Audit Proyek Eksklusif",
                 description = "Tugas berat berisiko penalti jika salah hitung. Khusus pekerja berpengalaman.",
                 rewardRp = 175_000L,
-                cooldownMs = 720_000L, // 12 menit
+                cooldownMs = 720_000L,
                 minJobsRequired = 2,
                 challengeQuestion = "Hitung total bersih: Pendapatan Rp 250.000 dikurangi biaya admin Rp 35.000 =",
                 challengeOptions = listOf("Rp 205.000", "Rp 225.000", "Rp 215.000"),
@@ -345,6 +519,68 @@ object CharacterPhoneEconomyEngine {
     fun getShopCatalogForCharacter(character: CharacterEntity): List<PhoneShopItem> {
         val charName = character.name
         return listOf(
+            // Work Gear Items (Alat & Perlengkapan Kerja)
+            PhoneShopItem(
+                id = "gear_courier_bag",
+                name = "Tas Kurir Anti-Air & Powerbank",
+                categoryLabel = "Alat Kerja (+15% Upah)",
+                sellerType = "Second-hand",
+                priceRp = 85_000L,
+                tier = ShopItemTier.ALAT_KERJA,
+                description = "Perlengkapan lapangan terawat. Menaikkan pendapatan semua misi kerja sebesar +15%!",
+                itemCategory = ShopItemCategory.WORK_GEAR,
+                workIncomeBonusPercent = 15
+            ),
+            PhoneShopItem(
+                id = "gear_mech_keyboard",
+                name = "Keyboard Mekanikal & Mouse Ergonomis",
+                categoryLabel = "Alat Kerja (+25% Upah, -10% Cooldown)",
+                sellerType = "Second-hand",
+                priceRp = 240_000L,
+                tier = ShopItemTier.ALAT_KERJA,
+                description = "Bikin kerja admin & proyek jauh lebih cepat. Bonus upah +25% dan cooldown shift -10%.",
+                itemCategory = ShopItemCategory.WORK_GEAR,
+                workIncomeBonusPercent = 25,
+                cooldownReductionPercent = 10
+            ),
+            PhoneShopItem(
+                id = "gear_pro_course",
+                name = "Sertifikasi Skill & Lisensi Usaha",
+                categoryLabel = "Alat Kerja (+30% Upah, -15% Cooldown)",
+                sellerType = "Toko Online",
+                priceRp = 420_000L,
+                tier = ShopItemTier.ALAT_KERJA,
+                description = "Kursus resmi untuk meningkatkan bayaran proyek +30% dan memangkas waktu tunggu kerja.",
+                itemCategory = ShopItemCategory.WORK_GEAR,
+                workIncomeBonusPercent = 30,
+                cooldownReductionPercent = 15
+            ),
+            PhoneShopItem(
+                id = "gear_laptop_preloved",
+                name = "Laptop Kerja Ultra-Cepat (Preloved)",
+                categoryLabel = "Alat Kerja (+45% Upah, -15% Cooldown)",
+                sellerType = "Second-hand",
+                priceRp = 680_000L,
+                tier = ShopItemTier.ALAT_KERJA,
+                description = "Performa ngebut untuk garap proyek berat & audit. Tambahan bayaran +45% permanen!",
+                itemCategory = ShopItemCategory.WORK_GEAR,
+                workIncomeBonusPercent = 45,
+                cooldownReductionPercent = 15
+            ),
+            PhoneShopItem(
+                id = "gear_auto_studio",
+                name = "Aset Toko & Studio Otomatis",
+                categoryLabel = "Aset Kerja (+75% Upah, +Rp 15rb/mnt Pasif MAX)",
+                sellerType = "Toko Online",
+                priceRp = 1_450_000L,
+                tier = ShopItemTier.ALAT_KERJA,
+                description = "Mesin bisnis digital! Tambah bonus upah +75% dan +Rp 15.000/menit ekstra saat karier mencapai level MAX.",
+                itemCategory = ShopItemCategory.WORK_GEAR,
+                workIncomeBonusPercent = 75,
+                cooldownReductionPercent = 15,
+                passiveBonusPerMinRp = 15_000L
+            ),
+            // Gift Items
             PhoneShopItem(
                 id = "item_keychain",
                 name = "Gantungan Kunci Diskon",
@@ -432,7 +668,7 @@ object CharacterPhoneEconomyEngine {
     fun getBankLoanOffers(): List<BankLoanOffer> = listOf(
         BankLoanOffer(
             id = "loan_micro",
-            title = "Pinjaman Rumah Tangga Ringan",
+            title = "Pinjaman Pribadi / Rumah Tangga Ringan",
             principalRp = 500_000L,
             interestPercent = 10,
             totalInstallments = 5,
@@ -441,7 +677,7 @@ object CharacterPhoneEconomyEngine {
         ),
         BankLoanOffer(
             id = "loan_medium",
-            title = "Kredit Modal & Kebutuhan Pasangan",
+            title = "Kredit Modal Kerja & Kebutuhan",
             principalRp = 1_500_000L,
             interestPercent = 15,
             totalInstallments = 5,
@@ -469,6 +705,12 @@ object CharacterPhoneEconomyEngine {
         val personality = profile.personality
 
         return when (item.tier) {
+            ShopItemTier.ALAT_KERJA -> GiftEvaluationResult(
+                loyaltyDelta = 4,
+                reactionMessage = "$name menghargai usaha kerjamu: \"Perlengkapan bagus buat produktivitasmu! Semangat ya! 💼✨\"",
+                isPositive = true
+            )
+
             ShopItemTier.MURAH_SIMPEL -> when (personality) {
                 FinancialPersonality.MATRE_GLAMOUR -> GiftEvaluationResult(
                     loyaltyDelta = -7,
@@ -611,14 +853,31 @@ object CharacterPhoneEconomyEngine {
         character: CharacterEntity,
         profile: CharacterFinancialProfile,
         currentLoyaltyPercent: Int,
+        isMarried: Boolean,
         activeLoans: List<BankLoanRecord>,
         offer: BankLoanOffer
     ): Pair<Boolean, String> {
         val name = character.name
         val unpaidLoans = activeLoans.filter { !it.isPaidOff }
         if (unpaidLoans.size >= 2) {
-            return false to "$name menolak tanda tangan pinjaman: \"Kita masih punya ${unpaidLoans.size} cicilan aktif! Lunasi dulu sebelum ambil utang baru.\""
+            return false to "$name mengingatkan: \"Kamu masih punya ${unpaidLoans.size} cicilan aktif! Lunasi dulu sebelum ambil utang baru.\""
         }
+
+        // Before marriage: user can take personal micro/medium loans anytime; character gives personality feedback!
+        // High-risk large loans or married joint loans still evaluate character's risk tolerance & loyalty.
+        if (!isMarried) {
+            if (offer.isHighRisk && !profile.allowHighRiskLoans && currentLoyaltyPercent < profile.loanWillingMinLoyalty) {
+                return false to "$name menyarankan untuk menunda limit besar: \"Pinjaman Rp 3jt bunganya berat (20%). Ambil yang ringan/modal dulu aja sebelum kita menikah!\""
+            }
+            val comment = when (profile.personality) {
+                FinancialPersonality.BIJAK_HEMAT, FinancialPersonality.DINGIN_TEGAS ->
+                    "$name berpesan: \"Pinjaman pribadi ${offer.title} cair (${formatRupiah(offer.principalRp)}). Ingat disiplin bayar cicilannya ya.\""
+                else ->
+                    "Pinjaman pribadi ${offer.title} cair (${formatRupiah(offer.principalRp)}) ke dompetmu! $name ikut mengingatkan jadwal cicilan."
+            }
+            return true to comment
+        }
+
         if (offer.isHighRisk && !profile.allowHighRiskLoans) {
             return false to "$name tidak menyetujui pinjaman limit besar: \"Bunganya terlalu berat (20%). Pilih pinjaman yang lebih aman aja!\""
         }
@@ -654,11 +913,63 @@ object CharacterPhoneEconomyEngine {
         }
     }
 
+    fun buildChatEconomyContextSummary(
+        character: CharacterEntity,
+        state: CharacterPhoneEconomyState,
+        loyaltyPercent: Int
+    ): String {
+        val activeLoans = state.loans.filter { !it.isPaidOff }
+        val totalDebt = activeLoans.sumOf { it.remainingPayableRp }
+        val userPassiveRate = computeUserPassivePerMinuteRp(character, state)
+        val charPassiveRate = computeCharacterPassivePerMinuteRp(state)
+        val gearCatalog = getShopCatalogForCharacter(character)
+            .filter { it.itemCategory == ShopItemCategory.WORK_GEAR && it.id in state.ownedWorkGearIds }
+        val gearNames = if (gearCatalog.isEmpty()) "Belum ada" else gearCatalog.joinToString(", ") { it.name }
+
+        return buildString {
+            append("[EKONOMI VIRTUAL HP ${character.name} — FAKTA REALTIME]: ")
+            append("Uang virtual User saat ini: ${formatRupiah(state.userWalletRp)}. ")
+            append("Uang virtual ${character.name} saat ini: ${formatRupiah(state.characterWalletRp)}. ")
+            if (state.isMarried) {
+                append("Status pernikahan: SUDAH MENIKAH. ")
+                if (state.isJointWalletEnabled) {
+                    append("Dompet Gabungan AKTIF dengan saldo ${formatRupiah(state.jointWalletRp)}. ")
+                } else {
+                    append("Dompet Gabungan masih terpisah (belum digabung). ")
+                }
+            } else {
+                val maharNote = if (state.profile.gender == CharacterGender.FEMALE) {
+                    "jika menikah, User harus memberi mahar ${formatRupiah(state.dowryAmountRp)} ke ${character.name}"
+                } else {
+                    "jika menikah, ${character.name} akan memberi mahar ${formatRupiah(state.dowryAmountRp)} ke User"
+                }
+                append("Status pernikahan: Belum menikah ($maharNote). ")
+            }
+            append("Karier User: Lv.${state.userJobLevel} (${userJobTitleForLevel(state.userJobLevel)})")
+            if (userPassiveRate > 0L) append(" [MAX: penghasilan pasif otomatis ${formatRupiah(userPassiveRate)}/menit]")
+            append(". ")
+            append("Pekerjaan ${character.name}: ${state.characterJobTitle} Lv.${state.characterJobLevel}")
+            if (charPassiveRate > 0L) append(" [MAX: pasif ${formatRupiah(charPassiveRate)}/menit]")
+            append(". ")
+            append("Perlengkapan kerja User: $gearNames. ")
+            if (activeLoans.isNotEmpty()) {
+                append("Utang/Pinjaman Bank aktif: ${activeLoans.size} cicilan dengan total sisa ${formatRupiah(totalDebt)}. ")
+            } else {
+                append("Utang Bank: Tidak ada utang aktif. ")
+            }
+            append("Kesetiaan saat ini: $loyaltyPercent%. ")
+            if (state.lastReactionMessage.isNotBlank()) {
+                append("Kejadian ekonomi/hadiah terakhir: ${state.lastReactionMessage}")
+            }
+        }.trim()
+    }
+
     fun fromEntityOrInit(
         character: CharacterEntity,
         entity: CharacterPhoneEconomyEntity?
     ): CharacterPhoneEconomyState {
         val profile = deriveProfile(character)
+        val now = System.currentTimeMillis()
         if (entity == null) {
             return CharacterPhoneEconomyState(
                 characterId = character.id,
@@ -685,10 +996,14 @@ object CharacterPhoneEconomyEngine {
                         amountText = "+${formatRupiah(profile.initialUserWalletRp)}",
                         actorLabel = "Dompet Kamu",
                         isPositive = true,
-                        timestamp = System.currentTimeMillis()
+                        timestamp = now
                     )
                 ),
-                lastReactionMessage = "${character.name} bekerja sebagai ${profile.jobTitle}."
+                lastReactionMessage = "${character.name} bekerja sebagai ${profile.jobTitle}.",
+                userJobLevel = 1,
+                characterJobLevel = 1,
+                lastPassiveIncomeAt = now,
+                ownedWorkGearIds = emptyList()
             )
         }
 
@@ -711,7 +1026,11 @@ object CharacterPhoneEconomyEngine {
             inventory = parseInventory(entity.inventoryJson),
             loans = parseLoans(entity.loansJson),
             ledger = parseLedger(entity.ledgerJson),
-            lastReactionMessage = entity.lastReactionMessage
+            lastReactionMessage = entity.lastReactionMessage,
+            userJobLevel = entity.userJobLevel.coerceIn(1, MAX_JOB_LEVEL),
+            characterJobLevel = entity.characterJobLevel.coerceIn(1, MAX_JOB_LEVEL),
+            lastPassiveIncomeAt = entity.lastPassiveIncomeAt.takeIf { it > 0L } ?: now,
+            ownedWorkGearIds = parseStringList(entity.workGearIdsJson)
         )
     }
 
@@ -735,8 +1054,28 @@ object CharacterPhoneEconomyEngine {
             loansJson = serializeLoans(state.loans),
             ledgerJson = serializeLedger(state.ledger),
             lastReactionMessage = state.lastReactionMessage,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            userJobLevel = state.userJobLevel.coerceIn(1, MAX_JOB_LEVEL),
+            characterJobLevel = state.characterJobLevel.coerceIn(1, MAX_JOB_LEVEL),
+            lastPassiveIncomeAt = state.lastPassiveIncomeAt,
+            workGearIdsJson = serializeStringList(state.ownedWorkGearIds)
         )
+    }
+
+    private fun parseStringList(json: String): List<String> = runCatching {
+        val arr = JSONArray(json)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val v = arr.optString(i).trim()
+                if (v.isNotEmpty()) add(v)
+            }
+        }.distinct()
+    }.getOrDefault(emptyList())
+
+    private fun serializeStringList(items: List<String>): String {
+        val arr = JSONArray()
+        items.distinct().forEach { arr.put(it) }
+        return arr.toString()
     }
 
     private fun parseCooldowns(json: String): Map<String, Long> = runCatching {

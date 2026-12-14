@@ -299,7 +299,11 @@ data class CharacterPhoneEconomyEntity(
     val loansJson: String = "[]",
     val ledgerJson: String = "[]",
     val lastReactionMessage: String = "",
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val userJobLevel: Int = 1,
+    val characterJobLevel: Int = 1,
+    val lastPassiveIncomeAt: Long = 0L,
+    val workGearIdsJson: String = "[]"
 )
 
 enum class AffinityTier(

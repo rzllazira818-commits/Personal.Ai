@@ -116,13 +116,85 @@ class CharacterPhoneEconomyUnitTest {
         assertTrue(jointApproved)
 
         val highRiskOffer = CharacterPhoneEconomyEngine.getBankLoanOffers().first { it.isHighRisk }
+        val microOffer = CharacterPhoneEconomyEngine.getBankLoanOffers().first { !it.isHighRisk }
+
+        // Even before marriage, safe micro loan is allowed while high-risk is restricted by strict character
+        val (preMarriedMicroApproved, _) = CharacterPhoneEconomyEngine.evaluateLoanRequest(
+            character = strictChar,
+            profile = strictProfile,
+            currentLoyaltyPercent = 40,
+            isMarried = false,
+            activeLoans = emptyList(),
+            offer = microOffer
+        )
+        assertTrue(preMarriedMicroApproved)
+
         val (highRiskDenied, _) = CharacterPhoneEconomyEngine.evaluateLoanRequest(
             character = strictChar,
             profile = strictProfile,
             currentLoyaltyPercent = 90,
+            isMarried = true,
             activeLoans = emptyList(),
             offer = highRiskOffer
         )
         assertFalse(highRiskDenied)
+    }
+
+    @Test
+    fun `job level upgrades and work gear scale mission reward and passive income at max`() {
+        val ch = makeChar("c_work", "Elena", "Dosen dan penulis tenang", VoicePreset.DEWASA_KEIBUAN)
+        val initial = CharacterPhoneEconomyEngine.fromEntityOrInit(ch, null)
+        val firstMission = CharacterPhoneEconomyEngine.getWorkMissionsForCharacter(ch).first()
+
+        val baseReward = CharacterPhoneEconomyEngine.computeEffectiveMissionRewardRp(ch, firstMission, initial)
+        val upgraded = initial.copy(
+            userJobLevel = 3,
+            ownedWorkGearIds = listOf("gear_courier_bag", "gear_mech_keyboard")
+        )
+        val boostedReward = CharacterPhoneEconomyEngine.computeEffectiveMissionRewardRp(ch, firstMission, upgraded)
+        val boostedCooldown = CharacterPhoneEconomyEngine.computeEffectiveMissionCooldownMs(ch, firstMission, upgraded)
+
+        assertTrue(boostedReward > baseReward)
+        assertTrue(boostedCooldown < firstMission.cooldownMs)
+
+        // Lv.5 MAX generates passive income continuously without manual work
+        val maxState = upgraded.copy(
+            userJobLevel = CharacterPhoneEconomyEngine.MAX_JOB_LEVEL,
+            characterJobLevel = CharacterPhoneEconomyEngine.MAX_JOB_LEVEL,
+            ownedWorkGearIds = listOf("gear_auto_studio"),
+            lastPassiveIncomeAt = 1_000_000L
+        )
+        val (settled, accrued) = CharacterPhoneEconomyEngine.settlePassiveIncome(
+            character = ch,
+            state = maxState,
+            nowMs = 1_000_000L + 60_000L // +1 minute (4 ticks)
+        )
+        assertTrue(accrued)
+        assertEquals(
+            maxState.userWalletRp + CharacterPhoneEconomyEngine.BASE_USER_PASSIVE_PER_MIN_RP + 15_000L,
+            settled.userWalletRp
+        )
+        assertEquals(
+            maxState.characterWalletRp + CharacterPhoneEconomyEngine.BASE_CHARACTER_PASSIVE_PER_MIN_RP,
+            settled.characterWalletRp
+        )
+    }
+
+    @Test
+    fun `chat economy context summary reflects realtime balances and gear`() {
+        val ch = makeChar("c_chat", "Kaelen", "Arsitek tegas", VoicePreset.COWOK_DINGIN)
+        val state = CharacterPhoneEconomyEngine.fromEntityOrInit(ch, null).copy(
+            userWalletRp = 750_000L,
+            characterWalletRp = 2_400_000L,
+            userJobLevel = CharacterPhoneEconomyEngine.MAX_JOB_LEVEL,
+            ownedWorkGearIds = listOf("gear_courier_bag")
+        )
+        val summary = CharacterPhoneEconomyEngine.buildChatEconomyContextSummary(ch, state, loyaltyPercent = 65)
+
+        assertTrue(summary.contains("750.000"))
+        assertTrue(summary.contains("2.400.000"))
+        assertTrue(summary.contains("Lv.5"))
+        assertTrue(summary.contains("Tas Kurir Anti-Air"))
+        assertTrue(summary.contains("mahar"))
     }
 }

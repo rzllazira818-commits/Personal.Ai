@@ -5,11 +5,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.CharacterEntity
 import com.example.data.repository.PersonaRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class CharacterPhoneUiState(
@@ -101,6 +103,13 @@ class CharacterPhoneViewModel(
 
     init {
         refreshPhoneWithAi()
+        viewModelScope.launch {
+            repository.settleCharacterPassiveIncome(characterId)
+            while (isActive) {
+                delay(15_000L)
+                repository.settleCharacterPassiveIncome(characterId)
+            }
+        }
     }
 
     fun refreshPhoneWithAi() {
@@ -149,6 +158,18 @@ class CharacterPhoneViewModel(
     fun triggerCharacterWork() {
         runEconomyAction {
             repository.triggerCharacterWorkActivity(characterId)
+        }
+    }
+
+    fun upgradeUserJobLevel() {
+        runEconomyAction {
+            repository.upgradeUserJobLevel(characterId)
+        }
+    }
+
+    fun upgradeCharacterJobLevel(sponsorFromUser: Boolean) {
+        runEconomyAction {
+            repository.upgradeCharacterJobLevel(characterId, sponsorFromUser)
         }
     }
 

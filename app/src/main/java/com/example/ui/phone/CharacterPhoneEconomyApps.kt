@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Favorite
@@ -59,6 +60,7 @@ fun EconomyBankAppView(
     phoneData: CharacterPhoneData,
     economy: CharacterPhoneEconomyState,
     onTriggerCharacterWork: () -> Unit,
+    onUpgradeCharacterJob: (Boolean) -> Unit,
     onMarryWithDowry: () -> Unit,
     onRequestJointWallet: () -> Unit,
     onSharedTransfer: (JointTransferAction, Long) -> Unit,
@@ -76,8 +78,11 @@ fun EconomyBankAppView(
     }
 
     var selectedTransferAmount by remember { mutableLongStateOf(100_000L) }
-    val charWorkRemainingSec = (((economy.characterLastWorkAt + 180_000L) - nowMs) / 1000L).coerceAtLeast(0L)
+    val charWorkRemainingSec = (((economy.characterLastWorkAt + 150_000L) - nowMs) / 1000L).coerceAtLeast(0L)
     val charGender = economy.profile.gender
+    val charShiftPay = CharacterPhoneEconomyEngine.computeCharacterShiftIncomeRp(economy)
+    val charNextUpgradeCost = CharacterPhoneEconomyEngine.nextCharacterJobUpgradeCost(economy.characterJobLevel)
+    val charPassivePerMin = CharacterPhoneEconomyEngine.computeCharacterPassivePerMinuteRp(economy)
 
     Column(
         modifier = Modifier
@@ -198,12 +203,17 @@ fun EconomyBankAppView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Pekerjaan ${character.name}", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA78BFA))
+                        val lvLabel = if (economy.characterJobLevel >= CharacterPhoneEconomyEngine.MAX_JOB_LEVEL) {
+                            "Lv.5 MAX"
+                        } else {
+                            "Lv.${economy.characterJobLevel}"
+                        }
+                        Text("Pekerjaan ${character.name} • $lvLabel", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA78BFA))
                         Text(economy.characterJobTitle, style = MaterialTheme.typography.titleSmall, color = Color.White)
                     }
                     Surface(color = Color(0x2EA78BFA), shape = RoundedCornerShape(8.dp)) {
                         Text(
-                            text = "+${CharacterPhoneEconomyEngine.formatRupiah(economy.profile.shiftIncomeRp)}/shift",
+                            text = "+${CharacterPhoneEconomyEngine.formatRupiah(charShiftPay)}/shift",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFFE9D5FF),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -228,6 +238,57 @@ fun EconomyBankAppView(
                             "Jalankan Aktivitas Kerja ${character.name}"
                         }
                     )
+                }
+
+                if (charPassivePerMin > 0L) {
+                    Surface(
+                        color = Color(0x2B34D399),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0x5534D399)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "👑 Karier ${character.name} MAX! Penghasilan pasif +${CharacterPhoneEconomyEngine.formatRupiah(charPassivePerMin)}/menit otomatis mengalir ke dompetnya.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFA7F3D0),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        )
+                    }
+                } else if (charNextUpgradeCost != null) {
+                    val costText = CharacterPhoneEconomyEngine.formatRupiah(charNextUpgradeCost)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onUpgradeCharacterJob(false) },
+                            enabled = economy.characterWalletRp >= charNextUpgradeCost,
+                            modifier = Modifier.weight(1f).testTag("upgrade_char_own_button"),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "Up Saldo Dia ($costText)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (economy.characterWalletRp >= charNextUpgradeCost) Color(0xFFE9D5FF) else Color(0xFF64748B),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onUpgradeCharacterJob(true) },
+                            enabled = economy.userWalletRp >= charNextUpgradeCost,
+                            modifier = Modifier.weight(1f).testTag("upgrade_char_sponsor_button"),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "Sponsori ($costText)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (economy.userWalletRp >= charNextUpgradeCost) Color(0xFF34D399) else Color(0xFF64748B),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -280,7 +341,7 @@ fun EconomyBankAppView(
                     }
                 } else {
                     Text(
-                        text = "Dompet Gabungan, Transfer Bersama, & Pinjaman Bank kini terbuka (keputusan tetap bergantung pada sifat & kesetiaan ${character.name}).",
+                        text = "Dompet Gabungan & Transfer Bersama kini terbuka (keputusan tetap bergantung pada sifat & kesetiaan ${character.name}).",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFCBD5E1)
                     )
@@ -288,7 +349,7 @@ fun EconomyBankAppView(
             }
         }
 
-        // Married Features: Joint Wallet, Shared Transfer, & Bank Loans
+        // Married Features: Joint Wallet & Shared Transfer
         if (economy.isMarried) {
             // Joint Wallet & Transfer
             Surface(
@@ -391,24 +452,33 @@ fun EconomyBankAppView(
                     }
                 }
             }
+        }
 
-            // Bank Loans & Installments
-            Surface(
-                color = Color(0xCC161F33),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, Color(0x66FBBF24)),
-                modifier = Modifier.fillMaxWidth().testTag("bank_loan_card")
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Rounded.AccountBalance, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
-                        Text("Bank Velvet • Pinjaman & Cicilan", style = MaterialTheme.typography.titleSmall, color = Color(0xFFFBBF24))
-                    }
+        // Bank Loans & Installments (Available both BEFORE and AFTER marriage)
+        Surface(
+            color = Color(0xCC161F33),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color(0x66FBBF24)),
+            modifier = Modifier.fillMaxWidth().testTag("bank_loan_card")
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.AccountBalance, contentDescription = null, tint = Color(0xFFFBBF24), modifier = Modifier.size(18.dp))
                     Text(
-                        text = "Pengajuan kredit butuh persetujuan ${character.name} (minimal kesetiaan ${economy.profile.loanWillingMinLoyalty}%).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFCBD5E1)
+                        text = if (economy.isMarried) "Bank Velvet • Pinjaman Rumah Tangga" else "Bank Velvet • Pinjaman Pribadi",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color(0xFFFBBF24)
                     )
+                }
+                Text(
+                    text = if (economy.isMarried) {
+                        "Pengajuan kredit rumah tangga butuh persetujuan ${character.name} (minimal kesetiaan ${economy.profile.loanWillingMinLoyalty}%)."
+                    } else {
+                        "Pinjaman pribadi & modal kerja tersedia sebelum menikah! Limit besar tetap mempertimbangkan saran ${character.name}."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFCBD5E1)
+                )
 
                     val activeLoans = economy.loans.filter { !it.isPaidOff }
                     if (activeLoans.isNotEmpty()) {
@@ -496,7 +566,6 @@ fun EconomyBankAppView(
                     }
                 }
             }
-        }
 
         // Transaction Ledger
         Surface(
@@ -534,6 +603,7 @@ fun WorkMissionsAppView(
     character: CharacterEntity,
     economy: CharacterPhoneEconomyState,
     onCompleteMission: (String, Int) -> Unit,
+    onUpgradeUserJob: () -> Unit,
     onOpenShop: () -> Unit
 ) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -546,6 +616,14 @@ fun WorkMissionsAppView(
 
     var activeMissionId by remember { mutableStateOf<String?>(null) }
     val missions = remember(character.id) { CharacterPhoneEconomyEngine.getWorkMissionsForCharacter(character) }
+    val currentTitle = CharacterPhoneEconomyEngine.userJobTitleForLevel(economy.userJobLevel)
+    val currentMultiplier = CharacterPhoneEconomyEngine.jobIncomeMultiplierForLevel(economy.userJobLevel)
+    val nextUpgrade = CharacterPhoneEconomyEngine.nextUserJobUpgrade(economy.userJobLevel)
+    val (gearIncomeBonusPct, gearCooldownCutPct, gearPassiveBonus) = CharacterPhoneEconomyEngine.computeUserGearBonuses(
+        character = character,
+        ownedGearIds = economy.ownedWorkGearIds
+    )
+    val passivePerMin = CharacterPhoneEconomyEngine.computeUserPassivePerMinuteRp(character, economy)
 
     Column(
         modifier = Modifier
@@ -576,20 +654,126 @@ fun WorkMissionsAppView(
                     Text("Selesai kerja: ${economy.userCompletedJobsCount}x shift", style = MaterialTheme.typography.labelSmall, color = Color(0xFFCBD5E1))
                 }
                 OutlinedButton(onClick = onOpenShop) {
-                    Text("Ke Toko", color = Color(0xFFFACC15))
+                    Text("Toko & Alat", color = Color(0xFFFACC15))
+                }
+            }
+        }
+
+        // Career Upgrade & MAX Passive Income Card
+        Surface(
+            color = Color(0xCC161F33),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(
+                1.dp,
+                if (passivePerMin > 0L) Color(0x8834D399) else Color(0x6638BDF8)
+            ),
+            modifier = Modifier.fillMaxWidth().testTag("user_career_upgrade_card")
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (economy.userJobLevel >= CharacterPhoneEconomyEngine.MAX_JOB_LEVEL) {
+                                "Karier Kamu • Lv.5 MAX 👑"
+                            } else {
+                                "Karier Kamu • Lv.${economy.userJobLevel}/${CharacterPhoneEconomyEngine.MAX_JOB_LEVEL}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (passivePerMin > 0L) Color(0xFF34D399) else Color(0xFF38BDF8)
+                        )
+                        Text(currentTitle, style = MaterialTheme.typography.titleSmall, color = Color.White)
+                    }
+                    Surface(
+                        color = if (passivePerMin > 0L) Color(0x2E34D399) else Color(0x2E38BDF8),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "Upah ${currentMultiplier}x",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (passivePerMin > 0L) Color(0xFF34D399) else Color(0xFF38BDF8),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                if (gearIncomeBonusPct > 0 || gearCooldownCutPct > 0 || gearPassiveBonus > 0L) {
+                    Text(
+                        text = "Bonus Alat Kerja Aktif: +$gearIncomeBonusPct% upah, -$gearCooldownCutPct% cooldown" +
+                            if (gearPassiveBonus > 0L) ", +${CharacterPhoneEconomyEngine.formatRupiah(gearPassiveBonus)}/mnt pasif" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFFACC15)
+                    )
+                }
+
+                if (passivePerMin > 0L) {
+                    Surface(
+                        color = Color(0x2B34D399),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0x6634D399)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Penghasilan Pasif Aktif! Mengalir otomatis +${CharacterPhoneEconomyEngine.formatRupiah(passivePerMin)}/menit terus-menerus tanpa perlu kerja manual (cair tiap 15 detik).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFA7F3D0)
+                            )
+                        }
+                    }
+                } else if (nextUpgrade != null) {
+                    val enoughShifts = economy.userCompletedJobsCount >= nextUpgrade.minShiftsRequired
+                    val enoughMoney = economy.userWalletRp >= nextUpgrade.costRp
+                    Text(
+                        text = "Target Lv.${nextUpgrade.nextLevel} (${nextUpgrade.nextTitle} • ${nextUpgrade.incomeMultiplier}x): " +
+                            "min. ${nextUpgrade.minShiftsRequired}x shift & biaya ${CharacterPhoneEconomyEngine.formatRupiah(nextUpgrade.costRp)}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFCBD5E1)
+                    )
+                    if (nextUpgrade.nextLevel == CharacterPhoneEconomyEngine.MAX_JOB_LEVEL) {
+                        Text(
+                            text = "💡 Lv.5 MAX membuka penghasilan pasif otomatis yang terus mengalir tanpa kerja!",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFDE047)
+                        )
+                    }
+                    Button(
+                        onClick = onUpgradeUserJob,
+                        enabled = enoughShifts && enoughMoney,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                        modifier = Modifier.fillMaxWidth().testTag("upgrade_user_job_button")
+                    ) {
+                        Text(
+                            text = when {
+                                !enoughShifts -> "Butuh ${nextUpgrade.minShiftsRequired - economy.userCompletedJobsCount}x Shift Lagi"
+                                !enoughMoney -> "Kurang Dana (${CharacterPhoneEconomyEngine.formatRupiah(nextUpgrade.costRp)})"
+                                else -> "Upgrade ke Lv.${nextUpgrade.nextLevel} (${CharacterPhoneEconomyEngine.formatRupiah(nextUpgrade.costRp)})"
+                            }
+                        )
+                    }
                 }
             }
         }
 
         Text(
-            text = "Selesaikan verifikasi kerja dengan teliti untuk mendapatkan upah Rupiah. Salah jawab membuat cooldown ulang tanpa bayaran.",
+            text = "Selesaikan verifikasi kerja atau beli Perlengkapan Kerja di toko agar upah makin besar. Salah jawab membuat cooldown ulang tanpa bayaran.",
             style = MaterialTheme.typography.bodySmall,
             color = Color(0xFFCBD5E1)
         )
 
         missions.forEach { mission ->
+            val effectiveReward = CharacterPhoneEconomyEngine.computeEffectiveMissionRewardRp(character, mission, economy)
+            val effectiveCooldownMs = CharacterPhoneEconomyEngine.computeEffectiveMissionCooldownMs(character, mission, economy)
             val lastDone = economy.missionCooldowns[mission.id] ?: 0L
-            val remainingSec = (((lastDone + mission.cooldownMs) - nowMs) / 1000L).coerceAtLeast(0L)
+            val remainingSec = (((lastDone + effectiveCooldownMs) - nowMs) / 1000L).coerceAtLeast(0L)
             val unlocked = economy.userCompletedJobsCount >= mission.minJobsRequired
             val isExpanded = activeMissionId == mission.id
 
@@ -620,7 +804,7 @@ fun WorkMissionsAppView(
                         }
                         Surface(color = Color(0x2E34D399), shape = RoundedCornerShape(10.dp)) {
                             Text(
-                                text = CharacterPhoneEconomyEngine.formatRupiah(mission.rewardRp),
+                                text = CharacterPhoneEconomyEngine.formatRupiah(effectiveReward),
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = Color(0xFF34D399),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
@@ -671,7 +855,7 @@ fun WorkMissionsAppView(
                                 onClick = { activeMissionId = mission.id },
                                 modifier = Modifier.fillMaxWidth().testTag("start_work_${mission.id}")
                             ) {
-                                Text("Kerjakan Shift (+${CharacterPhoneEconomyEngine.formatRupiah(mission.rewardRp)})")
+                                Text("Kerjakan Shift (+${CharacterPhoneEconomyEngine.formatRupiah(effectiveReward)})")
                             }
                         }
                     }
@@ -679,6 +863,12 @@ fun WorkMissionsAppView(
             }
         }
     }
+}
+
+private enum class ShopFilterMode(val label: String) {
+    ALL("Semua"),
+    WORK_GEAR("Alat Kerja"),
+    GIFTS("Hadiah")
 }
 
 @Composable
@@ -691,6 +881,18 @@ fun InteractivePhoneShopAppView(
     onOpenWorkMissions: () -> Unit
 ) {
     val catalog = remember(character.id) { CharacterPhoneEconomyEngine.getShopCatalogForCharacter(character) }
+    var filterMode by remember { mutableStateOf(ShopFilterMode.ALL) }
+    val filteredCatalog = remember(catalog, filterMode) {
+        when (filterMode) {
+            ShopFilterMode.ALL -> catalog
+            ShopFilterMode.WORK_GEAR -> catalog.filter { it.itemCategory == ShopItemCategory.WORK_GEAR }
+            ShopFilterMode.GIFTS -> catalog.filter { it.itemCategory == ShopItemCategory.GIFT }
+        }
+    }
+    val (gearBonusPct, gearCooldownCutPct, gearPassive) = CharacterPhoneEconomyEngine.computeUserGearBonuses(
+        character = character,
+        ownedGearIds = economy.ownedWorkGearIds
+    )
 
     Column(
         modifier = Modifier
@@ -720,7 +922,7 @@ fun InteractivePhoneShopAppView(
                         color = Color(0xFF34D399)
                     )
                     Text(
-                        text = "Kesetiaan ${character.name}: ${phoneData.loyaltyPercent}%",
+                        text = "Kesetiaan ${character.name}: ${phoneData.loyaltyPercent}% • Alat Kerja: ${economy.ownedWorkGearIds.size} aktif",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFF472B6)
                     )
@@ -728,6 +930,23 @@ fun InteractivePhoneShopAppView(
                 OutlinedButton(onClick = onOpenWorkMissions) {
                     Text("Cari Uang", color = Color(0xFF38BDF8))
                 }
+            }
+        }
+
+        if (economy.ownedWorkGearIds.isNotEmpty()) {
+            Surface(
+                color = Color(0x2B38BDF8),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Color(0x6638BDF8)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "🛠️ Perlengkapan Kerja Aktif: +$gearBonusPct% upah misi, -$gearCooldownCutPct% cooldown" +
+                        if (gearPassive > 0L) ", +${CharacterPhoneEconomyEngine.formatRupiah(gearPassive)}/mnt pasif MAX" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFBAE6FD),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
             }
         }
 
@@ -749,7 +968,7 @@ fun InteractivePhoneShopAppView(
                 }
                 if (economy.inventory.isEmpty()) {
                     Text(
-                        text = "Belum ada barang di tas hadiah. Beli barang di bawah lalu berikan kepada ${character.name} untuk melihat responsnya!",
+                        text = "Belum ada kado di tas hadiah. Beli hadiah di bawah untuk diberikan ke ${character.name}, atau beli Alat Kerja untuk melipatgandakan penghasilan!",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFCBD5E1)
                     )
@@ -785,14 +1004,53 @@ fun InteractivePhoneShopAppView(
             }
         }
 
-        // Catalog Section
+        // Catalog Section + Filter Pills
         Text("Second-hand & Toko Online (${character.name})", style = MaterialTheme.typography.titleSmall, color = Color.White)
-        catalog.forEach { item ->
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ShopFilterMode.entries.forEach { mode ->
+                val selected = filterMode == mode
+                val tag = when (mode) {
+                    ShopFilterMode.ALL -> "shop_filter_all"
+                    ShopFilterMode.WORK_GEAR -> "shop_filter_gear"
+                    ShopFilterMode.GIFTS -> "shop_filter_gifts"
+                }
+                Surface(
+                    onClick = { filterMode = mode },
+                    color = if (selected) Color(0xFF38BDF8) else Color(0xCC161F33),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, if (selected) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier.weight(1f).testTag(tag)
+                ) {
+                    Text(
+                        text = mode.label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (selected) Color(0xFF060A14) else Color.White,
+                        modifier = Modifier.padding(vertical = 10.dp).fillMaxWidth(),
+                        maxLines = 1,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
+            }
+        }
+
+        filteredCatalog.forEach { item ->
+            val isWorkGear = item.itemCategory == ShopItemCategory.WORK_GEAR
+            val isOwnedGear = isWorkGear && item.id in economy.ownedWorkGearIds
             val canAfford = economy.userWalletRp >= item.priceRp
             Surface(
                 color = Color(0xCC161F33),
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                border = BorderStroke(
+                    1.dp,
+                    when {
+                        isOwnedGear -> Color(0x8834D399)
+                        isWorkGear -> Color(0x5538BDF8)
+                        else -> Color.White.copy(alpha = 0.12f)
+                    }
+                ),
                 modifier = Modifier.fillMaxWidth().testTag("shop_item_${item.id}")
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -803,29 +1061,42 @@ fun InteractivePhoneShopAppView(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.name, style = MaterialTheme.typography.titleSmall, color = Color.White)
-                            Text("${item.sellerType} • ${item.categoryLabel}", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFACC15))
+                            Text(
+                                text = "${item.sellerType} • ${item.categoryLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isWorkGear) Color(0xFF38BDF8) else Color(0xFFFACC15)
+                            )
                         }
-                        Text(
-                            text = CharacterPhoneEconomyEngine.formatRupiah(item.priceRp),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (canAfford) Color(0xFF34D399) else Color(0xFFFCA5A5)
-                        )
+                        if (isOwnedGear) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Sudah dimiliki",
+                                tint = Color(0xFF34D399)
+                            )
+                        } else {
+                            Text(
+                                text = CharacterPhoneEconomyEngine.formatRupiah(item.priceRp),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (canAfford) Color(0xFF34D399) else Color(0xFFFCA5A5)
+                            )
+                        }
                     }
                     Text(item.description, style = MaterialTheme.typography.bodySmall, color = Color(0xFFCBD5E1))
                     Button(
                         onClick = { onBuyItem(item.id) },
-                        enabled = canAfford,
+                        enabled = !isOwnedGear && canAfford,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF38BDF8),
-                            contentColor = Color(0xFF060A14)
+                            containerColor = if (isWorkGear) Color(0xFF0284C7) else Color(0xFF38BDF8),
+                            contentColor = if (isWorkGear) Color.White else Color(0xFF060A14)
                         ),
                         modifier = Modifier.fillMaxWidth().testTag("buy_item_${item.id}")
                     ) {
                         Text(
-                            text = if (canAfford) {
-                                "Beli Barang (${CharacterPhoneEconomyEngine.formatRupiah(item.priceRp)})"
-                            } else {
-                                "Saldo Kurang (${CharacterPhoneEconomyEngine.formatRupiah(item.priceRp)})"
+                            text = when {
+                                isOwnedGear -> "✅ Sudah Dimiliki • Efek Kerja Aktif"
+                                canAfford && isWorkGear -> "Beli & Pasang Alat Kerja (${CharacterPhoneEconomyEngine.formatRupiah(item.priceRp)})"
+                                canAfford -> "Beli Hadiah (${CharacterPhoneEconomyEngine.formatRupiah(item.priceRp)})"
+                                else -> "Saldo Kurang (${CharacterPhoneEconomyEngine.formatRupiah(item.priceRp)})"
                             }
                         )
                     }

@@ -71,6 +71,8 @@ fun PhoneAppDetailContent(
     onSelectPhoto: (String) -> Unit,
     onCompleteWorkMission: (String, Int) -> Unit,
     onTriggerCharacterWork: () -> Unit,
+    onUpgradeUserJob: () -> Unit,
+    onUpgradeCharacterJob: (Boolean) -> Unit,
     onBuyShopItem: (String) -> Unit,
     onGiveGiftItem: (String) -> Unit,
     onMarryWithDowry: () -> Unit,
@@ -136,6 +138,7 @@ fun PhoneAppDetailContent(
                     phoneData = phoneData,
                     economy = activeEconomy,
                     onTriggerCharacterWork = onTriggerCharacterWork,
+                    onUpgradeCharacterJob = onUpgradeCharacterJob,
                     onMarryWithDowry = onMarryWithDowry,
                     onRequestJointWallet = onRequestJointWallet,
                     onSharedTransfer = onSharedTransfer,
@@ -148,6 +151,7 @@ fun PhoneAppDetailContent(
                     character = character,
                     economy = activeEconomy,
                     onCompleteMission = onCompleteWorkMission,
+                    onUpgradeUserJob = onUpgradeUserJob,
                     onOpenShop = { onOpenApp(PhoneAppId.SECOND_HAND) }
                 )
                 PhoneAppId.SECOND_HAND -> InteractivePhoneShopAppView(

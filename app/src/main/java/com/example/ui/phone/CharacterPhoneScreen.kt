@@ -347,6 +347,8 @@ fun CharacterPhoneScreen(
                         onSelectPhoto = viewModel::openPhotoPreview,
                         onCompleteWorkMission = viewModel::completeWorkMission,
                         onTriggerCharacterWork = viewModel::triggerCharacterWork,
+                        onUpgradeUserJob = viewModel::upgradeUserJobLevel,
+                        onUpgradeCharacterJob = viewModel::upgradeCharacterJobLevel,
                         onBuyShopItem = viewModel::buyShopItem,
                         onGiveGiftItem = viewModel::giveGiftItem,
                         onMarryWithDowry = viewModel::marryWithDowry,
@@ -690,8 +692,9 @@ private fun PhoneHomePageOne(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val userLvBadge = if (economyState.userJobLevel >= CharacterPhoneEconomyEngine.MAX_JOB_LEVEL) "MAX" else "Lv.${economyState.userJobLevel}"
                     Text(
-                        text = "Kamu: ${CharacterPhoneEconomyEngine.formatRupiah(economyState.userWalletRp)}",
+                        text = "Kamu ($userLvBadge): ${CharacterPhoneEconomyEngine.formatRupiah(economyState.userWalletRp)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = Color(0xFFA7F3D0)
                     )

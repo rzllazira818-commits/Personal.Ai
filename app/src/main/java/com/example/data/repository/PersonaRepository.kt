@@ -48,6 +48,7 @@ import com.example.ui.phone.CharacterPhoneGenerator
 import com.example.ui.phone.EconomyTransactionItem
 import com.example.ui.phone.InventoryGiftItem
 import com.example.ui.phone.JointTransferAction
+import com.example.ui.phone.ShopItemCategory
 import java.io.File
 import java.util.Locale
 import java.util.UUID
@@ -384,6 +385,7 @@ class PersonaRepository(
         val rawHistory = chatMessageDao.getMessagesForCharacterOnce(characterId)
         val turnInputs = buildChatTurnInputs(rawHistory)
         val memoryBlock = buildMemoryBlockForCharacter(character.id, character.name)
+        val livePhoneSummary = buildLivePhoneAndEconomyContext(character)
 
         val replyResult = geminiApiService.sendConversation(
             apiKey = settings.apiKey,
@@ -395,7 +397,7 @@ class PersonaRepository(
             voicePreset = VoicePreset.fromStored(character.voicePreset),
             voiceStyleDescription = character.voiceStyleDescription,
             adultModeEnabled = settings.adultModeEnabled,
-            phoneContextSummary = character.phoneSummary,
+            phoneContextSummary = livePhoneSummary,
             memoryContext = memoryBlock
         )
 
@@ -471,6 +473,7 @@ class PersonaRepository(
                 }
             )
             val memoryBlock = buildMemoryBlockForCharacter(character.id, character.name)
+            val livePhoneSummary = buildLivePhoneAndEconomyContext(character)
             geminiApiService.sendConversation(
                 apiKey = settings.apiKey,
                 model = settings.modelName,
@@ -481,7 +484,7 @@ class PersonaRepository(
                 voicePreset = VoicePreset.fromStored(character.voicePreset),
                 voiceStyleDescription = character.voiceStyleDescription,
                 adultModeEnabled = settings.adultModeEnabled,
-                phoneContextSummary = character.phoneSummary,
+                phoneContextSummary = livePhoneSummary,
                 memoryContext = memoryBlock,
                 continuationDirective = continuationPrompt
             ).getOrNull()
@@ -581,6 +584,7 @@ class PersonaRepository(
             }
         }
 
+        val livePhoneSummary = buildLivePhoneAndEconomyContext(character)
         val captionResult = geminiApiService.sendConversation(
             apiKey = settings.apiKey,
             model = settings.modelName,
@@ -591,7 +595,7 @@ class PersonaRepository(
             voicePreset = VoicePreset.fromStored(character.voicePreset),
             voiceStyleDescription = character.voiceStyleDescription,
             adultModeEnabled = settings.adultModeEnabled,
-            phoneContextSummary = character.phoneSummary
+            phoneContextSummary = livePhoneSummary
         )
 
         val caption = captionResult.getOrElse {
@@ -685,6 +689,7 @@ class PersonaRepository(
             }
         }
 
+        val livePhoneSummary = buildLivePhoneAndEconomyContext(character)
         val captionResult = geminiApiService.sendConversation(
             apiKey = settings.apiKey,
             model = settings.modelName,
@@ -695,7 +700,7 @@ class PersonaRepository(
             voicePreset = VoicePreset.fromStored(character.voicePreset),
             voiceStyleDescription = character.voiceStyleDescription,
             adultModeEnabled = settings.adultModeEnabled,
-            phoneContextSummary = character.phoneSummary
+            phoneContextSummary = livePhoneSummary
         )
 
         val caption = captionResult.getOrElse {
@@ -2251,11 +2256,48 @@ class PersonaRepository(
         val character = characterDao.getCharacterByIdOnce(characterId)
             ?: throw IllegalStateException("Karakter tidak ditemukan.")
         val existing = characterPhoneEconomyDao.getEconomyOnce(characterId)
-        val state = CharacterPhoneEconomyEngine.fromEntityOrInit(character, existing)
-        if (existing == null) {
-            characterPhoneEconomyDao.upsertEconomy(CharacterPhoneEconomyEngine.toEntity(state))
+        val rawState = CharacterPhoneEconomyEngine.fromEntityOrInit(character, existing)
+        val (settledState, changed) = CharacterPhoneEconomyEngine.settlePassiveIncome(character, rawState)
+        if (existing == null || changed) {
+            characterPhoneEconomyDao.upsertEconomy(CharacterPhoneEconomyEngine.toEntity(settledState))
         }
-        return character to state
+        return character to settledState
+    }
+
+    suspend fun settleCharacterPassiveIncome(characterId: String) {
+        phoneEconomyMutex.withLock {
+            runCatching {
+                val (character, state) = getOrCreateEconomyStateLocked(characterId)
+                saveEconomyStateAndSummary(character, state)
+            }
+        }
+    }
+
+    private suspend fun buildLivePhoneAndEconomyContext(character: CharacterEntity): String {
+        val state = phoneEconomyMutex.withLock {
+            getOrCreateEconomyStateLocked(character.id).second
+        }
+        val messages = chatMessageDao.getMessagesForCharacterOnce(character.id)
+        val loyalty = CharacterPhoneGenerator.computeLoyaltyProfile(
+            character = character,
+            messages = messages,
+            economyLoyaltyDelta = state.loyaltyModifier
+        ).percent
+        val economyContext = CharacterPhoneEconomyEngine.buildChatEconomyContextSummary(
+            character = character,
+            state = state,
+            loyaltyPercent = loyalty
+        )
+        val basePhoneSummary = character.phoneSummary
+            ?.substringBefore("[EKONOMI VIRTUAL")
+            ?.substringBefore("[Ekonomi HP:")
+            ?.trim()
+            .orEmpty()
+        return if (basePhoneSummary.isNotBlank()) {
+            "$basePhoneSummary\n$economyContext"
+        } else {
+            economyContext
+        }
     }
 
     private suspend fun saveEconomyStateAndSummary(
@@ -2263,19 +2305,26 @@ class PersonaRepository(
         state: CharacterPhoneEconomyState
     ) {
         characterPhoneEconomyDao.upsertEconomy(CharacterPhoneEconomyEngine.toEntity(state))
-        val marriageNote = if (state.isMarried) {
-            "Status di HP: Sudah menikah (Dompet gabungan: ${if (state.isJointWalletEnabled) "Aktif" else "Terpisah"})."
-        } else {
-            "Status di HP: Belum menikah."
-        }
-        val economyNote = "$marriageNote Saldo kamu di HP ini ${CharacterPhoneEconomyEngine.formatRupiah(state.userWalletRp)}, " +
-            "saldo ${character.name} ${CharacterPhoneEconomyEngine.formatRupiah(state.characterWalletRp)}. " +
-            state.lastReactionMessage
-        val baseSummary = character.phoneSummary?.substringBefore(" [Ekonomi HP:")?.trim().orEmpty()
+        val messages = chatMessageDao.getMessagesForCharacterOnce(character.id)
+        val loyalty = CharacterPhoneGenerator.computeLoyaltyProfile(
+            character = character,
+            messages = messages,
+            economyLoyaltyDelta = state.loyaltyModifier
+        ).percent
+        val economyNote = CharacterPhoneEconomyEngine.buildChatEconomyContextSummary(
+            character = character,
+            state = state,
+            loyaltyPercent = loyalty
+        )
+        val baseSummary = character.phoneSummary
+            ?.substringBefore("[EKONOMI VIRTUAL")
+            ?.substringBefore("[Ekonomi HP:")
+            ?.trim()
+            .orEmpty()
         val updatedSummary = if (baseSummary.isNotBlank()) {
-            "$baseSummary [Ekonomi HP: $economyNote]"
+            "$baseSummary\n$economyNote"
         } else {
-            "[Ekonomi HP: $economyNote]"
+            economyNote
         }
         characterDao.updatePhoneSyncState(
             id = character.id,
@@ -2322,16 +2371,16 @@ class PersonaRepository(
             }
 
             val now = System.currentTimeMillis()
+            val effectiveCooldownMs = CharacterPhoneEconomyEngine.computeEffectiveMissionCooldownMs(character, mission, state)
             val lastDone = state.missionCooldowns[mission.id] ?: 0L
-            val remainingMs = (lastDone + mission.cooldownMs) - now
+            val remainingMs = (lastDone + effectiveCooldownMs) - now
             if (remainingMs > 0L) {
                 val secs = ((remainingMs + 999L) / 1000L)
                 throw IllegalStateException("Shift masih cooldown ${secs} detik lagi. Istirahat sebentar!")
             }
 
             if (selectedOptionIndex != mission.correctOptionIndex) {
-                // Wrong verification puts a small cooldown & reduced/zero pay so work isn't effortless
-                val penaltyCooldown = mapOf(mission.id to (now - (mission.cooldownMs / 2)))
+                val penaltyCooldown = mapOf(mission.id to (now - (effectiveCooldownMs / 2)))
                 val updated = state.copy(
                     missionCooldowns = state.missionCooldowns + penaltyCooldown,
                     lastReactionMessage = "Verifikasi misi '${mission.title}' gagal! Coba teliti lagi di shift berikutnya."
@@ -2340,16 +2389,17 @@ class PersonaRepository(
                 throw IllegalStateException("Jawaban verifikasi salah! Upah gagal cair, tunggu sebentar sebelum mengulang.")
             }
 
-            val newUserWallet = state.userWalletRp + mission.rewardRp
+            val effectiveRewardRp = CharacterPhoneEconomyEngine.computeEffectiveMissionRewardRp(character, mission, state)
+            val newUserWallet = state.userWalletRp + effectiveRewardRp
             val newCooldowns = state.missionCooldowns + (mission.id to now)
             val newLedger = prependLedger(
                 current = state.ledger,
-                title = "Upah Kerja: ${mission.title}",
-                amountRp = mission.rewardRp,
+                title = "Upah Kerja: ${mission.title} (Lv.${state.userJobLevel})",
+                amountRp = effectiveRewardRp,
                 actorLabel = "Dompet Kamu",
                 isPositive = true
             )
-            val msg = "Kerja selesai! Upah ${CharacterPhoneEconomyEngine.formatRupiah(mission.rewardRp)} masuk ke dompet HP ${character.name}."
+            val msg = "Kerja selesai! Upah ${CharacterPhoneEconomyEngine.formatRupiah(effectiveRewardRp)} masuk ke dompet HP ${character.name}."
             val updated = state.copy(
                 userWalletRp = newUserWallet,
                 userCompletedJobsCount = state.userCompletedJobsCount + 1,
@@ -2362,30 +2412,122 @@ class PersonaRepository(
         }
     }
 
+    suspend fun upgradeUserJobLevel(characterId: String): Result<String> = phoneEconomyMutex.withLock {
+        runCatching {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            val req = CharacterPhoneEconomyEngine.nextUserJobUpgrade(state.userJobLevel)
+                ?: throw IllegalStateException("Pekerjaanmu sudah mencapai level MAX! Pendapatan pasif otomatis sudah aktif.")
+
+            if (state.userCompletedJobsCount < req.minShiftsRequired) {
+                throw IllegalStateException(
+                    "Butuh minimal ${req.minShiftsRequired}x shift kerja selesai (kamu baru ${state.userCompletedJobsCount}x) sebelum naik ke Lv.${req.nextLevel}."
+                )
+            }
+            if (state.userWalletRp < req.costRp) {
+                throw IllegalStateException(
+                    "Biaya upgrade ke Lv.${req.nextLevel} (${req.nextTitle}) adalah ${CharacterPhoneEconomyEngine.formatRupiah(req.costRp)}."
+                )
+            }
+
+            val now = System.currentTimeMillis()
+            val isMaxNow = req.nextLevel >= CharacterPhoneEconomyEngine.MAX_JOB_LEVEL
+            val msg = if (isMaxNow) {
+                "SELAMAT! Kariermu mencapai Lv.${req.nextLevel} MAX (${req.nextTitle})! Mulai sekarang penghasilan pasif otomatis mengalir terus tanpa perlu kerja manual! 👑💸"
+            } else {
+                "Naik pangkat ke Lv.${req.nextLevel} (${req.nextTitle})! Pendapatan semua misi kerja naik jadi ${req.incomeMultiplier}x lipat! 🚀"
+            }
+            val updated = state.copy(
+                userWalletRp = state.userWalletRp - req.costRp,
+                userJobLevel = req.nextLevel,
+                lastPassiveIncomeAt = if (isMaxNow) now else state.lastPassiveIncomeAt,
+                ledger = prependLedger(
+                    current = state.ledger,
+                    title = "Upgrade Karier ke Lv.${req.nextLevel} (${req.nextTitle})",
+                    amountRp = req.costRp,
+                    actorLabel = "Dompet Kamu",
+                    isPositive = false
+                ),
+                lastReactionMessage = msg
+            )
+            saveEconomyStateAndSummary(character, updated)
+            msg
+        }
+    }
+
+    suspend fun upgradeCharacterJobLevel(
+        characterId: String,
+        sponsorFromUser: Boolean
+    ): Result<String> = phoneEconomyMutex.withLock {
+        runCatching {
+            val (character, state) = getOrCreateEconomyStateLocked(characterId)
+            val costRp = CharacterPhoneEconomyEngine.nextCharacterJobUpgradeCost(state.characterJobLevel)
+                ?: throw IllegalStateException("Pekerjaan ${character.name} sudah level MAX! Pendapatan pasifnya sudah aktif otomatis.")
+
+            if (sponsorFromUser) {
+                if (state.userWalletRp < costRp) {
+                    throw IllegalStateException("Saldo dompetmu belum cukup (${CharacterPhoneEconomyEngine.formatRupiah(costRp)}) untuk bantu upgrade karier ${character.name}.")
+                }
+            } else {
+                if (state.characterWalletRp < costRp) {
+                    throw IllegalStateException("Saldo ${character.name} belum cukup (${CharacterPhoneEconomyEngine.formatRupiah(costRp)}). Jalankan shift kerjanya dulu!")
+                }
+            }
+
+            val nextLevel = state.characterJobLevel + 1
+            val now = System.currentTimeMillis()
+            val isMaxNow = nextLevel >= CharacterPhoneEconomyEngine.MAX_JOB_LEVEL
+            val loyaltyBonus = if (sponsorFromUser) 4 else 0
+            val msg = if (isMaxNow) {
+                "${character.name} mencapai Karier Lv.5 MAX! Penghasilan pasifnya kini mengalir otomatis terus-menerus! 🌟💸"
+            } else if (sponsorFromUser) {
+                "Kamu mensponsori upgrade karier ${character.name} ke Lv.$nextLevel! Dia sangat terharu (+4% kesetiaan). 💕"
+            } else {
+                "Karier ${character.name} naik ke Lv.$nextLevel! Gaji per shift meningkat drastis. 🚀"
+            }
+            val updated = state.copy(
+                userWalletRp = if (sponsorFromUser) state.userWalletRp - costRp else state.userWalletRp,
+                characterWalletRp = if (sponsorFromUser) state.characterWalletRp else state.characterWalletRp - costRp,
+                characterJobLevel = nextLevel,
+                lastPassiveIncomeAt = if (isMaxNow) now else state.lastPassiveIncomeAt,
+                loyaltyModifier = (state.loyaltyModifier + loyaltyBonus).coerceIn(-35, 35),
+                ledger = prependLedger(
+                    current = state.ledger,
+                    title = "Upgrade Karier ${character.name} ke Lv.$nextLevel",
+                    amountRp = costRp,
+                    actorLabel = if (sponsorFromUser) "Sponsor dari Kamu" else "Dompet ${character.name}",
+                    isPositive = false
+                ),
+                lastReactionMessage = msg
+            )
+            saveEconomyStateAndSummary(character, updated)
+            msg
+        }
+    }
+
     suspend fun triggerCharacterWorkActivity(characterId: String): Result<String> = phoneEconomyMutex.withLock {
         runCatching {
             val (character, state) = getOrCreateEconomyStateLocked(characterId)
             val now = System.currentTimeMillis()
-            val cooldownMs = 180_000L // 3 minutes per character shift
+            val cooldownMs = 150_000L
             val remaining = (state.characterLastWorkAt + cooldownMs) - now
             if (remaining > 0L) {
                 val secs = (remaining + 999L) / 1000L
                 throw IllegalStateException("${character.name} baru saja selesai shift kerja. Tunggu ${secs} detik lagi.")
             }
 
-            val income = state.profile.shiftIncomeRp
+            val income = CharacterPhoneEconomyEngine.computeCharacterShiftIncomeRp(state)
             val updated = state.copy(
                 characterWalletRp = state.characterWalletRp + income,
                 characterLastWorkAt = now,
                 characterLastActivityNote = "${state.profile.jobActivityDescription} (+${CharacterPhoneEconomyEngine.formatRupiah(income)})",
                 ledger = prependLedger(
                     current = state.ledger,
-                    title = "Penghasilan ${character.name}: ${state.characterJobTitle}",
+                    title = "Penghasilan ${character.name}: ${state.characterJobTitle} Lv.${state.characterJobLevel}",
                     amountRp = income,
                     actorLabel = "Dompet ${character.name}",
                     isPositive = true
                 ),
-                lastReactionMessage = "${character.name} baru selesai bekerja (${state.characterJobTitle}) dan mendapat ${CharacterPhoneEconomyEngine.formatRupiah(income)}!"
+                lastReactionMessage = "${character.name} baru selesai bekerja (${state.characterJobTitle} Lv.${state.characterJobLevel}) dan mendapat ${CharacterPhoneEconomyEngine.formatRupiah(income)}!"
             )
             saveEconomyStateAndSummary(character, updated)
             updated.lastReactionMessage
@@ -2399,10 +2541,33 @@ class PersonaRepository(
             val shopItem = catalog.firstOrNull { it.id == itemId }
                 ?: throw IllegalStateException("Barang tidak ditemukan di toko.")
 
+            if (shopItem.itemCategory == ShopItemCategory.WORK_GEAR && shopItem.id in state.ownedWorkGearIds) {
+                throw IllegalStateException("${shopItem.name} sudah kamu miliki dan aktif menaikkan upah kerjamu!")
+            }
+
             if (state.userWalletRp < shopItem.priceRp) {
                 throw IllegalStateException(
                     "Saldo uang virtualmu belum cukup (butuh ${CharacterPhoneEconomyEngine.formatRupiah(shopItem.priceRp)}). Kerjakan misi dulu!"
                 )
+            }
+
+            if (shopItem.itemCategory == ShopItemCategory.WORK_GEAR) {
+                val newGear = (state.ownedWorkGearIds + shopItem.id).distinct()
+                val msg = "Perlengkapan kerja '${shopItem.name}' dibeli & langsung aktif! Bonus upah kerja +${shopItem.workIncomeBonusPercent}%. 💼✨"
+                val updated = state.copy(
+                    userWalletRp = state.userWalletRp - shopItem.priceRp,
+                    ownedWorkGearIds = newGear,
+                    ledger = prependLedger(
+                        current = state.ledger,
+                        title = "Beli Alat Kerja: ${shopItem.name}",
+                        amountRp = shopItem.priceRp,
+                        actorLabel = "Dompet Kamu",
+                        isPositive = false
+                    ),
+                    lastReactionMessage = msg
+                )
+                saveEconomyStateAndSummary(character, updated)
+                return@runCatching msg
             }
 
             val currentList = state.inventory.toMutableList()
@@ -2713,9 +2878,6 @@ class PersonaRepository(
     suspend fun applyForBankLoan(characterId: String, offerId: String): Result<String> = phoneEconomyMutex.withLock {
         runCatching {
             val (character, state) = getOrCreateEconomyStateLocked(characterId)
-            if (!state.isMarried) {
-                throw IllegalStateException("Pinjaman Bank Pasangan aktif setelah status menikah.")
-            }
             val offer = CharacterPhoneEconomyEngine.getBankLoanOffers().firstOrNull { it.id == offerId }
                 ?: throw IllegalStateException("Paket pinjaman tidak ditemukan.")
 
@@ -2730,6 +2892,7 @@ class PersonaRepository(
                 character = character,
                 profile = state.profile,
                 currentLoyaltyPercent = currentLoyalty,
+                isMarried = state.isMarried,
                 activeLoans = state.loans,
                 offer = offer
             )

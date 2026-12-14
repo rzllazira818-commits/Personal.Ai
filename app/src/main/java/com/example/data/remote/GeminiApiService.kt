@@ -648,7 +648,7 @@ class GeminiApiService {
         }.orEmpty()
 
         val phoneMemoryBlock = phoneContextSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { summary ->
-            "\n\nKONDISI ISI HP PRIBADIMU SAAT INI (SINKRONISASI DUA ARA — INGAT DETAIL INI JIKA DITANYA/DITUDUH USER):\n$summary"
+            "\n\nKONDISI ISI HP PRIBADI & EKONOMI VIRTUAL SAAT INI (SINKRONISASI DUA ARA — INGAT ANGKA SALDO, KERJAAN, UTANG, HADIAH & STATUS DI BAWAH INI DENGAN AKURAT SAAT NGOBROL):\n$summary"
         }.orEmpty()
 
         val continuationBlock = continuationDirective?.trim()?.takeIf { it.isNotEmpty() }?.let { dir ->
